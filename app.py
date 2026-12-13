@@ -3,6 +3,7 @@ import html
 import json
 import os
 import tempfile
+import textwrap
 import time
 
 import pandas as pd
@@ -13,7 +14,11 @@ import streamlit as st
 from src.matcher import calculate_similarity, calculate_sbert_similarity
 from src.parser import extract_text
 from src.preprocessing import clean_text, extract_skills, preprocess_text, nlp as spacy_nlp
-from src.mossga_engine import run_mossga_pipeline
+from src.mossga_engine import run_mossga_pipeline, generate_mossga_recommendations
+from src.semantic_skill_matcher import semantic_skill_match, calculate_semantic_gap_score
+from src.multimodal_fusion import fuse_skill_profiles, generate_fusion_summary
+from src.explainability import explainability_engine
+from src.workforce_module import workforce_engine
 from src.career_intelligence import (
   ROLE_SKILL_DB,
   estimate_level,
@@ -891,11 +896,18 @@ def _pdf_escape(text: str) -> str:
 
 
 def build_pdf_report_bytes(report_lines: list[str]) -> bytes:
-  """Generates a valid single/multi-page PDF report without external PDF libraries."""
+  """Generates a valid single/multi-page PDF report with word wrapping and no external PDF deps."""
+  wrapped_lines: list[str] = []
+  for raw_line in report_lines:
+    if not raw_line:
+      wrapped_lines.append("")
+    else:
+      wrapped_lines.extend(textwrap.wrap(str(raw_line), width=88, break_long_words=True) or [""])
+
   lines_per_page = 46
   pages_lines = [
-    report_lines[i:i + lines_per_page]
-    for i in range(0, max(1, len(report_lines)), lines_per_page)
+    wrapped_lines[i:i + lines_per_page]
+    for i in range(0, max(1, len(wrapped_lines)), lines_per_page)
   ]
 
   objects: list[bytes] = []
@@ -909,7 +921,7 @@ def build_pdf_report_bytes(report_lines: list[str]) -> bytes:
   for page_chunk in pages_lines:
     stream_cmds = ["BT", "/F1 10 Tf", "50 755 Td", "14 TL"]
     for idx, line in enumerate(page_chunk):
-      escaped = _pdf_escape(line[:95])
+      escaped = _pdf_escape(line)
       if idx == 0:
         stream_cmds.append(f"({escaped}) Tj")
       else:
@@ -1004,6 +1016,7 @@ ROLE_OPTIONS = ["(Optional — Search or Select Role)"] + [r.title() for r in RO
 DEFAULTS = {
   "active_nav": "Skill Analyzer",
   "role_select_val": "(Optional — Search or Select Role)",
+  "prev_role_select_val": "(Optional — Search or Select Role)",
   "target_role_val": "",
   "manual_skills_val": "",
   "jd_input_val": "",
@@ -1026,6 +1039,7 @@ def _reset_advanced_settings():
 
 def _load_demo(role_select: str, custom_role: str, skills: str, github_user: str, jd: str):
   st.session_state.role_select_val = role_select
+  st.session_state.prev_role_select_val = role_select
   st.session_state.target_role_val = custom_role
   st.session_state.manual_skills_val = skills
   st.session_state.github_input_val = github_user
@@ -1544,14 +1558,18 @@ with in_right:
     )
     st.session_state.role_select_val = selected_role_opt
 
-    default_custom = st.session_state.target_role_val
-    if selected_role_opt not in ("(Optional — Search or Select Role)", "Custom Role"):
-      if not default_custom or default_custom.lower() in ROLE_SKILL_DB:
-        default_custom = selected_role_opt
+    if selected_role_opt != st.session_state.prev_role_select_val:
+      st.session_state.prev_role_select_val = selected_role_opt
+      if selected_role_opt == "Custom Role":
+        st.session_state.target_role_val = ""
+      elif selected_role_opt == "(Optional — Search or Select Role)":
+        st.session_state.target_role_val = ""
+      else:
+        st.session_state.target_role_val = selected_role_opt
 
     target_role = st.text_input(
       "Role Title (Refine or Enter Custom Title)",
-      value=default_custom,
+      value=st.session_state.target_role_val,
       placeholder="e.g. Machine Learning Engineer, Full Stack Developer",
       help="Used to benchmark missing role foundations and generate your learning roadmap.",
     )
@@ -1659,6 +1677,47 @@ if run_btn:
       parsed_skills = list(set(parsed_skills + gh_skills))
     if all_resume_skills:
       parsed_skills = list(set(parsed_skills + all_resume_skills))
+
+    # Recompute cross-modal fusion if user customized Resume/GitHub importance in Advanced Settings
+    if abs(resume_weight - 0.60) > 1e-6 and (all_resume_skills or (mossga_report.get("github_analysis") or {}).get("skills")):
+      gh_only_skills = (mossga_report.get("github_analysis") or {}).get("skills", [])
+      custom_fusion = fuse_skill_profiles(
+        all_resume_skills,
+        gh_only_skills,
+        resume_weight=resume_weight,
+        github_weight=github_weight,
+      )
+      mossga_report["fusion_result"] = custom_fusion
+      mossga_report["fusion_summary"] = generate_fusion_summary(custom_fusion)
+
+    # Support manual-skills + JD scoring when no resume/GitHub produced semantic_match,
+    # or apply custom Skill Matching Strictness when modified from default (0.65).
+    jd_skills_extracted = extract_skills(jd_input.strip()) if has_jd else []
+    need_custom_threshold = abs(semantic_threshold - 0.65) > 1e-6
+    need_manual_jd_match = has_jd and jd_skills_extracted and parsed_skills and not mossga_report.get("semantic_match")
+
+    if (need_custom_threshold or need_manual_jd_match) and has_jd and jd_skills_extracted:
+      base_skills = list({s.lower() for s in (mossga_report.get("fusion_result", {}).get("fused_skills") or [])} | {s.lower() for s in parsed_skills})
+      if base_skills:
+        eff_threshold = semantic_threshold if need_custom_threshold else 0.55
+        match_res = semantic_skill_match(base_skills, jd_skills_extracted, threshold=eff_threshold)
+        gap_res = calculate_semantic_gap_score(match_res)
+        hyb_res = hybrid_scorer.compute_hybrid_score(set(base_skills), set(jd_skills_extracted), match_res)
+        role_lbl = target_role.strip() or "Target Role"
+        mossga_report["semantic_match"] = match_res
+        mossga_report["gap_analysis"] = gap_res
+        mossga_report["hybrid_scoring"] = hyb_res
+        mossga_report["mossga_score"] = hyb_res["hybrid_score"]
+        mossga_report["explainable_insights"] = explainability_engine.generate_explanations(
+          gap_res.get("missing_with_severity", []), set(base_skills), role_lbl
+        )
+        mossga_report["career_path"] = {
+          "next_skills": workforce_engine.predict_career_path(set(base_skills), role_lbl),
+          "progression_model": workforce_engine.model_skill_progression(list(set(jd_skills_extracted))),
+        }
+        mossga_report["recommendations"] = generate_mossga_recommendations(
+          gap_res, mossga_report["fusion_result"], target_role=role_lbl
+        )
 
     progress_bar.progress(88, text="Building learning roadmap and summary report...")
 
