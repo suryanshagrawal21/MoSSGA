@@ -12,7 +12,7 @@ import streamlit as st
 
 from src.matcher import calculate_similarity, calculate_sbert_similarity
 from src.parser import extract_text
-from src.preprocessing import clean_text, extract_skills, preprocess_text
+from src.preprocessing import clean_text, extract_skills, preprocess_text, nlp as spacy_nlp
 from src.mossga_engine import run_mossga_pipeline
 from src.career_intelligence import (
   ROLE_SKILL_DB,
@@ -21,21 +21,26 @@ from src.career_intelligence import (
   generate_job_recommendations,
   generate_career_guidance,
 )
-from src.knowledge_graph import SKILL_TAXONOMY, SkillKnowledgeGraph
+from src.knowledge_graph import SKILL_TAXONOMY, SkillKnowledgeGraph, skill_kg
+from src.ml_model import ml_model
+from src.hybrid_scorer import hybrid_scorer
 
 # ---------------------------------------------------------------------------
 # Page Setup
 # ---------------------------------------------------------------------------
 
 st.set_page_config(
-  page_title="MoSSGA — Resume & Skill Gap Analyzer",
+  page_title="MoSSGA Pro — AI Career Readiness Platform",
   page_icon="🎯",
   layout="wide",
   initial_sidebar_state="expanded",
 )
 
+RESEARCH_PROJECT_TITLE = "Multi-Modal Semantic Skill Gap Analysis (MoSSGA)"
+TAGLINE = "AI Career Readiness Platform"
+
 # ---------------------------------------------------------------------------
-# Unified Matchire-Style Light Theme CSS
+# Unified Purple & White Theme CSS (Accessible, Responsive, Low Clutter)
 # ---------------------------------------------------------------------------
 
 st.markdown("""
@@ -55,9 +60,9 @@ st.markdown("""
     font-family: 'Inter', 'Plus Jakarta Sans', sans-serif !important;
   }
 
-  /* Keep Streamlit header transparent & lightweight so sidebar toggle & cloud toolbar never clip content */
+  /* Keep Streamlit header visible & transparent so sidebar toggle & cloud bar never overlap content */
   header[data-testid="stHeader"] {
-    background: rgba(246, 244, 251, 0.72) !important;
+    background: rgba(246, 244, 251, 0.85) !important;
     backdrop-filter: blur(8px) !important;
     height: 2.75rem !important;
   }
@@ -69,25 +74,28 @@ st.markdown("""
     padding-top: 3.1rem !important;
     padding-left: 2rem !important;
     padding-right: 2rem !important;
-    padding-bottom: 3rem !important;
-    max-width: 1460px !important;
+    padding-bottom: 2.5rem !important;
+    max-width: 1400px !important;
   }
   @media (max-width: 768px) {
     .stMainBlockContainer,
     .block-container {
-      padding-left: 1rem !important;
-      padding-right: 1rem !important;
+      padding-left: 0.9rem !important;
+      padding-right: 0.9rem !important;
       padding-top: 3rem !important;
+      padding-bottom: 2rem !important;
     }
+    .kpi-val { font-size: 1.55rem !important; }
+    .hero-h1 { font-size: 1.35rem !important; }
   }
 
-  /* ── Sidebar Navigation & Controls ──────────────────────── */
+  /* ── Sidebar Styling ────────────────────────────────────── */
   section[data-testid="stSidebar"] {
     background: #ffffff !important;
     border-right: 1px solid #e8e0f0 !important;
   }
   section[data-testid="stSidebar"] [data-testid="stSidebarContent"] {
-    padding-top: 1.1rem !important;
+    padding-top: 1rem !important;
   }
   section[data-testid="stSidebar"] h1,
   section[data-testid="stSidebar"] h2,
@@ -100,57 +108,79 @@ st.markdown("""
   section[data-testid="stSidebar"] p,
   section[data-testid="stSidebar"] label,
   section[data-testid="stSidebar"] .stCaption {
-    color: #6b6578 !important;
+    color: #5b5568 !important;
   }
   section[data-testid="stSidebar"] hr {
     border-color: #ebe6f3 !important;
-    margin: 0.9rem 0 !important;
+    margin: 0.75rem 0 !important;
   }
 
-  /* Sidebar active nav button (primary) vs inactive nav/preset (secondary) */
+  /* Sidebar Buttons: Active Nav (primary) vs Inactive Nav / Demo (secondary) */
   section[data-testid="stSidebar"] button[kind="primary"],
   section[data-testid="stSidebar"] [data-testid="stBaseButton-primary"] {
     background: #f1ecf7 !important;
-    color: #6a4878 !important;
+    color: #5e3d70 !important;
     border: 1px solid #d7c7ea !important;
-    border-left: 3.5px solid #735384 !important;
+    border-left: 4px solid #735384 !important;
     border-radius: 10px !important;
     font-weight: 700 !important;
-    font-size: 0.86rem !important;
+    font-size: 0.87rem !important;
     justify-content: flex-start !important;
     text-align: left !important;
     padding: 0.55rem 0.85rem !important;
     box-shadow: 0 1px 4px rgba(115, 83, 132, 0.08) !important;
+    white-space: normal !important;
+    height: auto !important;
+    min-height: 2.4rem !important;
   }
   section[data-testid="stSidebar"] button[kind="primary"] p,
   section[data-testid="stSidebar"] [data-testid="stBaseButton-primary"] p {
-    color: #6a4878 !important;
+    color: #5e3d70 !important;
     font-weight: 700 !important;
+    white-space: normal !important;
+    line-height: 1.3 !important;
   }
 
   section[data-testid="stSidebar"] button[kind="secondary"],
   section[data-testid="stSidebar"] [data-testid="stBaseButton-secondary"] {
     background: #ffffff !important;
-    color: #4a4458 !important;
-    border: 1px solid #ece7f4 !important;
+    color: #363042 !important;
+    border: 1px solid #e6dff0 !important;
     border-radius: 10px !important;
     font-weight: 600 !important;
-    font-size: 0.84rem !important;
+    font-size: 0.85rem !important;
     justify-content: flex-start !important;
     text-align: left !important;
     padding: 0.5rem 0.85rem !important;
     box-shadow: none !important;
-    transition: all 0.15s ease !important;
+    white-space: normal !important;
+    height: auto !important;
+    min-height: 2.35rem !important;
+    transition: background 0.15s ease, border-color 0.15s ease !important;
   }
   section[data-testid="stSidebar"] button[kind="secondary"]:hover,
   section[data-testid="stSidebar"] [data-testid="stBaseButton-secondary"]:hover {
-    background: #f8f5fc !important;
-    border-color: #d7c7ea !important;
-    color: #6a4878 !important;
+    background: #f7f3fc !important;
+    border-color: #735384 !important;
+    color: #5e3d70 !important;
   }
   section[data-testid="stSidebar"] button[kind="secondary"] p,
   section[data-testid="stSidebar"] [data-testid="stBaseButton-secondary"] p {
-    color: #4a4458 !important;
+    color: #363042 !important;
+    white-space: normal !important;
+    line-height: 1.3 !important;
+  }
+
+  /* Sidebar Expander (Advanced Settings) */
+  section[data-testid="stSidebar"] details[data-testid="stExpander"] {
+    background: #faf8fd !important;
+    border: 1px solid #e6dff0 !important;
+    border-radius: 12px !important;
+  }
+  section[data-testid="stSidebar"] details[data-testid="stExpander"] summary {
+    color: #1a1523 !important;
+    font-weight: 700 !important;
+    font-size: 0.85rem !important;
   }
 
   /* ── Typography ─────────────────────────────────────────── */
@@ -160,25 +190,25 @@ st.markdown("""
     color: #1a1523 !important;
   }
   .stMarkdown p, .stMarkdown li {
-    color: #5b5568;
+    color: #4a4458;
   }
   .stMarkdown strong, .stMarkdown b {
     color: #1a1523;
   }
 
-  /* ── Top Workspace Bar ──────────────────────────────────── */
+  /* ── Compact Workspace Header & Hero ────────────────────── */
   .mossga-topbar {
     display: flex;
     justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: 10px;
     background: #ffffff;
     border: 1px solid #e8e0f0;
-    border-radius: 16px;
-    padding: 12px 20px;
-    margin-bottom: 1.15rem;
-    box-shadow: 0 2px 10px rgba(115, 83, 132, 0.05);
+    border-radius: 14px;
+    padding: 10px 18px;
+    margin-bottom: 0.9rem;
+    box-shadow: 0 2px 8px rgba(115, 83, 132, 0.04);
   }
   .topbar-left {
     display: flex;
@@ -186,176 +216,164 @@ st.markdown("""
     gap: 12px;
   }
   .brand-logo-mark {
-    width: 38px; height: 38px; border-radius: 11px;
-    background: linear-gradient(135deg, #735384, #9b7fa8);
+    width: 36px; height: 36px; border-radius: 10px;
+    background: linear-gradient(135deg, #735384, #8d6ca0);
     display: flex; align-items: center; justify-content: center;
-    font-size: 1.2rem;
+    font-size: 1.05rem;
     color: #ffffff;
-    box-shadow: 0 4px 10px rgba(115, 83, 132, 0.22);
+    font-weight: 800;
     flex-shrink: 0;
   }
   .topbar-crumb {
     font-size: 0.72rem;
     font-weight: 700;
-    color: #8f889c;
+    color: #6b6578;
     text-transform: uppercase;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
   }
   .topbar-title {
     font-family: 'Plus Jakarta Sans', sans-serif;
-    font-size: 1.05rem;
+    font-size: 1.02rem;
     font-weight: 800;
     color: #1a1523;
-    letter-spacing: -0.02em;
   }
   .brand-badge {
     display: inline-block;
     background: #f1ecf7;
-    color: #6a4878;
+    color: #5e3d70;
     border: 1px solid #d7c7ea;
-    font-size: 0.65rem;
+    font-size: 0.68rem;
     font-weight: 700;
     padding: 2px 8px;
     border-radius: 999px;
-    letter-spacing: 0.04em;
     vertical-align: middle;
     margin-left: 6px;
   }
   .nav-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .status-live {
-    display: flex; align-items: center; gap: 6px;
-    background: #f0fdf4; border: 1px solid #bbf7d0;
+  .status-ready {
+    display: inline-flex; align-items: center; gap: 7px;
+    background: #ecfdf5; border: 1px solid #a7f3d0;
     border-radius: 999px; padding: 5px 12px;
-    font-size: 0.74rem; font-weight: 600;
-    color: #166534;
+    font-size: 0.76rem; font-weight: 600;
+    color: #065f46;
   }
-  .pulse-dot {
+  .status-degraded {
+    display: inline-flex; align-items: center; gap: 7px;
+    background: #fffbeb; border: 1px solid #fde68a;
+    border-radius: 999px; padding: 5px 12px;
+    font-size: 0.76rem; font-weight: 600;
+    color: #92400e;
+  }
+  .status-dot-green {
     width: 7px; height: 7px; border-radius: 50%;
-    background: #22c55e;
-    display: inline-block;
-    animation: pulse 1.8s ease-in-out infinite;
+    background: #10b981; display: inline-block;
   }
-  @keyframes pulse {
-    0%, 100% { opacity: 1; transform: scale(1); }
-    50% { opacity: 0.45; transform: scale(0.8); }
+  .status-dot-amber {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #f59e0b; display: inline-block;
   }
   .nav-gh-btn {
-    display: inline-flex; align-items: center; gap: 7px;
+    display: inline-flex; align-items: center; gap: 6px;
     background: #1a1523; color: #ffffff !important;
     border-radius: 999px; padding: 6px 14px;
     font-size: 0.76rem; font-weight: 600;
     text-decoration: none;
-    transition: background 0.18s ease;
   }
   .nav-gh-btn:hover { background: #332945; color: #ffffff !important; }
 
-  /* ── Page Header Banner ─────────────────────────────────── */
-  .page-header-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    flex-wrap: wrap;
-    gap: 12px;
+  /* Compact Hero Banner */
+  .hero-compact {
+    background: linear-gradient(135deg, #ffffff 0%, #f3edf9 100%);
+    border: 1px solid #e4dbf0;
+    border-radius: 16px;
+    padding: 18px 22px;
     margin-bottom: 1rem;
+    box-shadow: 0 2px 8px rgba(115, 83, 132, 0.04);
   }
-  .page-h1 {
+  .hero-h1 {
     font-family: 'Plus Jakarta Sans', sans-serif;
-    font-size: 1.65rem;
+    font-size: 1.6rem;
     font-weight: 800;
     color: #1a1523;
     letter-spacing: -0.03em;
-    margin: 0;
+    margin: 4px 0 6px 0;
     line-height: 1.2;
   }
-  .page-sub {
-    font-size: 0.9rem;
-    color: #6b6578;
-    margin: 4px 0 0 0;
+  .hero-desc {
+    font-size: 0.94rem;
+    color: #4a4458;
+    margin: 0;
+    line-height: 1.5;
+    max-width: 820px;
   }
-  .status-bar {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin-bottom: 1.1rem;
-  }
-  .status-pill {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 4px 11px; border-radius: 999px;
-    font-size: 0.74rem; font-weight: 600;
-    background: #ffffff; border: 1px solid #e4dbf0;
+  .research-note {
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px solid #e8e0f0;
+    font-size: 0.78rem;
     color: #5b5568;
-  }
-  .status-dot {
-    width: 7px; height: 7px; border-radius: 50%;
-    background: #22c55e;
-    display: inline-block;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
   }
 
-  /* ── White Cards & Panels ───────────────────────────────── */
+  /* ── Cards, Containers & Panels ─────────────────────────── */
   .glass-card {
     background: #ffffff;
     border: 1px solid #e8e0f0;
-    border-radius: 16px;
-    padding: 20px 22px;
-    margin-bottom: 1rem;
-    box-shadow: 0 2px 10px rgba(115, 83, 132, 0.04);
+    border-radius: 14px;
+    padding: 18px 20px;
+    margin-bottom: 0.9rem;
+    box-shadow: 0 2px 8px rgba(115, 83, 132, 0.04);
     color: #1a1523;
+  }
+  div[data-testid="stVerticalBlockBorderWrapper"] {
+    background: #ffffff !important;
+    border: 1px solid #e8e0f0 !important;
+    border-radius: 14px !important;
+    padding: 16px 18px !important;
+    box-shadow: 0 2px 8px rgba(115, 83, 132, 0.04) !important;
   }
   .panel-header {
     display: flex;
     justify-content: space-between;
-    align-items: center;
-    margin-bottom: 12px;
+    align-items: flex-start;
+    margin-bottom: 10px;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .panel-title {
     font-family: 'Plus Jakarta Sans', sans-serif;
-    font-size: 1rem;
+    font-size: 0.98rem;
     font-weight: 700;
     color: #1a1523;
-    margin: 0;
   }
   .panel-sub {
     font-size: 0.8rem;
-    color: #6b6578;
+    color: #5b5568;
   }
 
-  /* Intake panel styling using Streamlit container borders */
-  div[data-testid="stVerticalBlockBorderWrapper"] {
-    background: #ffffff !important;
-    border: 1px solid #e8e0f0 !important;
-    border-radius: 16px !important;
-    padding: 18px 20px !important;
-    box-shadow: 0 2px 10px rgba(115, 83, 132, 0.04) !important;
-  }
-
-  /* ── Matchire-Style KPI Cards ───────────────────────────── */
+  /* ── KPI Cards ──────────────────────────────────────────── */
   .kpi-card {
     background: #ffffff;
     border: 1px solid #e8e0f0;
-    border-radius: 16px;
-    padding: 18px 20px;
-    box-shadow: 0 2px 10px rgba(115, 83, 132, 0.05);
-    position: relative;
+    border-radius: 14px;
+    padding: 16px 18px;
+    box-shadow: 0 2px 8px rgba(115, 83, 132, 0.04);
     height: 100%;
+    margin-bottom: 0.5rem;
   }
   .kpi-top {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 10px;
+    margin-bottom: 8px;
   }
   .kpi-label {
     font-size: 0.82rem;
-    font-weight: 600;
-    color: #6b6578;
-  }
-  .kpi-icon {
-    width: 28px; height: 28px;
-    border-radius: 8px;
-    background: #f5f1fa;
-    color: #735384;
-    display: inline-flex; align-items: center; justify-content: center;
-    font-size: 0.9rem;
+    font-weight: 700;
+    color: #4a4458;
   }
   .kpi-main {
     display: flex;
@@ -366,18 +384,25 @@ st.markdown("""
   }
   .kpi-val {
     font-family: 'Plus Jakarta Sans', sans-serif;
-    font-size: 1.95rem;
+    font-size: 1.85rem;
     font-weight: 800;
     color: #1a1523;
     letter-spacing: -0.03em;
     line-height: 1.1;
   }
   .kpi-unit {
-    font-size: 0.9rem;
+    font-size: 0.88rem;
     font-weight: 600;
-    color: #8f889c;
+    color: #6b6578;
     margin-left: 2px;
   }
+  .kpi-foot {
+    margin-top: 7px;
+    font-size: 0.77rem;
+    color: #5b5568;
+    font-weight: 500;
+  }
+
   .kpi-pill {
     display: inline-block;
     padding: 3px 9px;
@@ -385,28 +410,21 @@ st.markdown("""
     font-size: 0.72rem;
     font-weight: 700;
   }
-  .pill-green  { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
-  .pill-amber  { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
-  .pill-red    { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
-  .pill-plum   { background: #f3edf9; color: #6a4878; border: 1px solid #d7c7ea; }
-  .pill-blue   { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
-  .kpi-foot {
-    margin-top: 8px;
-    font-size: 0.78rem;
-    color: #8f889c;
-    font-weight: 500;
-  }
+  .pill-green  { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+  .pill-amber  { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+  .pill-red    { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+  .pill-plum   { background: #f3edf9; color: #5e3d70; border: 1px solid #d7c7ea; }
+  .pill-blue   { background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; }
 
-  /* Legacy Score Cards (kept for compatibility & clarity) */
   .score-card {
     background: #ffffff;
     border: 1px solid #e8e0f0;
-    border-radius: 16px;
-    padding: 18px 16px;
+    border-radius: 14px;
+    padding: 16px 14px;
     text-align: center;
     position: relative;
     overflow: hidden;
-    box-shadow: 0 2px 10px rgba(115, 83, 132, 0.05);
+    box-shadow: 0 2px 8px rgba(115, 83, 132, 0.04);
   }
   .score-card::before {
     content: '';
@@ -415,34 +433,33 @@ st.markdown("""
   }
   .score-val {
     display: block;
-    font-size: 2.1rem;
+    font-size: 1.95rem;
     font-weight: 800;
     color: #1a1523;
     line-height: 1.15;
     font-family: 'Plus Jakarta Sans', sans-serif;
-    letter-spacing: -0.03em;
   }
   .score-lbl {
     display: block;
-    font-size: 0.73rem;
-    color: #6b6578;
+    font-size: 0.74rem;
+    color: #5b5568;
     font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.07em;
+    letter-spacing: 0.06em;
     margin-top: 4px;
   }
-  .col-green  { color: #059669 !important; }
-  .col-yellow { color: #d97706 !important; }
-  .col-red    { color: #dc2626 !important; }
-  .col-blue   { color: #2563eb !important; }
-  .col-purple { color: #735384 !important; }
+  .col-green  { color: #047857 !important; }
+  .col-yellow { color: #b45309 !important; }
+  .col-red    { color: #b91c1c !important; }
+  .col-blue   { color: #1d4ed8 !important; }
+  .col-purple { color: #6a4878 !important; }
 
-  /* ── Progress Bars (Matchire Health Metrics) ────────────── */
-  .health-bar-wrap { margin-bottom: 14px; }
+  /* ── Progress Bars & Rows ───────────────────────────────── */
+  .health-bar-wrap { margin-bottom: 12px; }
   .health-bar-head {
     display: flex; justify-content: space-between;
     font-size: 0.83rem; font-weight: 600; color: #1a1523;
-    margin-bottom: 5px;
+    margin-bottom: 4px;
   }
   .health-bar-track {
     width: 100%; height: 9px;
@@ -454,29 +471,30 @@ st.markdown("""
     height: 100%;
     border-radius: 999px;
   }
-
-  /* ── Checklist & Row Lists ──────────────────────────────── */
   .check-row {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 9px 12px;
-    border: 1px solid #f0eaf7;
+    padding: 8px 12px;
+    border: 1px solid #ede7f5;
     background: #fbfafd;
     border-radius: 10px;
-    margin-bottom: 7px;
-    font-size: 0.85rem;
+    margin-bottom: 6px;
+    font-size: 0.84rem;
+    color: #1a1523;
+    gap: 8px;
   }
   .match-row {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 10px 14px;
+    padding: 9px 14px;
     background: #ffffff;
     border: 1px solid #e8e0f0;
-    border-radius: 12px;
-    margin-bottom: 7px;
-    box-shadow: 0 1px 3px rgba(115, 83, 132, 0.03);
+    border-radius: 10px;
+    margin-bottom: 6px;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .source-item {
     display: flex;
@@ -485,141 +503,165 @@ st.markdown("""
     padding: 7px 12px;
     border-radius: 9px;
     margin: 5px 0;
-    font-size: 0.85rem;
+    font-size: 0.84rem;
     font-weight: 600;
   }
   .source-both   { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
-  .source-resume { background: #f3edf9; color: #5b3d6b; border: 1px solid #d7c7ea; }
+  .source-resume { background: #f3edf9; color: #5e3d70; border: 1px solid #d7c7ea; }
   .source-github { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
 
-  /* ── Section Titles & Badges ────────────────────────────── */
+  /* ── Section Titles & Skill Badges ──────────────────────── */
   .sidebar-section-title {
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     font-weight: 700;
-    color: #8f889c;
+    color: #5b5568;
     text-transform: uppercase;
-    letter-spacing: 0.1em;
-    margin: 1rem 0 0.45rem 0;
-    padding-bottom: 5px;
+    letter-spacing: 0.08em;
+    margin: 0.9rem 0 0.4rem 0;
+    padding-bottom: 4px;
     border-bottom: 1px solid #ede8f4;
   }
   .input-section-title {
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     font-weight: 700;
-    color: #735384;
+    color: #5e3d70;
     text-transform: uppercase;
-    letter-spacing: 0.07em;
-    margin: 0.25rem 0 0.45rem 0;
+    letter-spacing: 0.06em;
+    margin: 0 0 0.45rem 0;
+  }
+  .req-tag {
+    display: inline-block;
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #f3edf9;
+    color: #5e3d70;
+    border: 1px solid #d7c7ea;
+    margin-left: 6px;
+    vertical-align: middle;
   }
   .hero-badge {
     display: inline-block;
     background: #f1ecf7;
     border: 1px solid #d7c7ea;
-    color: #6a4878;
+    color: #5e3d70;
     border-radius: 999px;
-    padding: 3px 11px;
+    padding: 3px 10px;
     font-size: 0.72rem;
     font-weight: 700;
   }
 
-  /* ── Skill Badges ───────────────────────────────────────── */
   .skill-badge {
     display: inline-block;
     background: #f3edf9;
-    color: #5b3d6b;
+    color: #5e3d70;
     border: 1px solid #d7c7ea;
     border-radius: 999px;
-    padding: 4px 12px;
+    padding: 4px 11px;
     font-size: 0.78rem;
     font-weight: 600;
-    margin: 3px 3px;
+    margin: 3px;
   }
   .skill-badge-red {
     display: inline-block;
     background: #fef2f2;
-    color: #b91c1c;
+    color: #991b1b;
     border: 1px solid #fecaca;
     border-radius: 999px;
-    padding: 4px 12px;
+    padding: 4px 11px;
     font-size: 0.78rem;
     font-weight: 600;
-    margin: 3px 3px;
+    margin: 3px;
   }
   .skill-badge-green {
     display: inline-block;
     background: #ecfdf5;
-    color: #047857;
+    color: #065f46;
     border: 1px solid #a7f3d0;
     border-radius: 999px;
-    padding: 4px 12px;
+    padding: 4px 11px;
     font-size: 0.78rem;
     font-weight: 600;
-    margin: 3px 3px;
+    margin: 3px;
+  }
+  .skill-badge-amber {
+    display: inline-block;
+    background: #fffbeb;
+    color: #92400e;
+    border: 1px solid #fde68a;
+    border-radius: 999px;
+    padding: 4px 11px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    margin: 3px;
   }
   .skill-badge-blue {
     display: inline-block;
     background: #eff6ff;
-    color: #1d4ed8;
+    color: #1e40af;
     border: 1px solid #bfdbfe;
     border-radius: 999px;
-    padding: 4px 12px;
+    padding: 4px 11px;
     font-size: 0.78rem;
     font-weight: 600;
-    margin: 3px 3px;
+    margin: 3px;
   }
 
-  /* ── Mode Badges ────────────────────────────────────────── */
   .mode-badge {
     display: inline-block;
     padding: 4px 11px;
     border-radius: 999px;
     font-size: 0.72rem;
     font-weight: 700;
-    letter-spacing: 0.04em;
   }
-  .mode-full     { background: #f3edf9; color: #6a4878; border: 1px solid #d7c7ea; }
+  .mode-full     { background: #f3edf9; color: #5e3d70; border: 1px solid #d7c7ea; }
   .mode-partial  { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
   .mode-guidance { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
 
-  /* ── Roadmap Cards ──────────────────────────────────────── */
   .roadmap-card {
     background: #ffffff;
     border-radius: 12px;
-    padding: 16px 18px;
+    padding: 15px 18px;
     margin-bottom: 10px;
     border-left: 4px solid #735384;
     border-top: 1px solid #e8e0f0;
     border-right: 1px solid #e8e0f0;
     border-bottom: 1px solid #e8e0f0;
     color: #1a1523;
-    box-shadow: 0 1px 5px rgba(115, 83, 132, 0.04);
   }
   .roadmap-beginner     { border-left-color: #059669; }
   .roadmap-intermediate { border-left-color: #735384; }
   .roadmap-advanced     { border-left-color: #2563eb; }
 
-  /* ── Empty State ────────────────────────────────────────── */
-  .empty-state {
-    text-align: center;
-    padding: 36px 24px;
-    background: #ffffff;
-    border: 1.5px dashed #d7c7ea;
-    border-radius: 16px;
-    margin: 0.8rem 0;
-  }
-  .empty-state-icon { font-size: 2.4rem; display: block; margin-bottom: 10px; }
-  .empty-state-text {
-    color: #6b6578;
-    font-size: 0.92rem;
-    font-weight: 500;
+  .privacy-box {
+    background: #f9f7fc;
+    border: 1px solid #e6dff0;
+    border-radius: 12px;
+    padding: 10px 14px;
+    font-size: 0.8rem;
+    color: #4a4458;
+    margin-top: 0.65rem;
+    line-height: 1.5;
   }
 
-  /* ── Streamlit Input Widgets & Main Buttons ─────────────── */
+  .disclaimer-box {
+    background: #fcfbfe;
+    border: 1px solid #e6dff0;
+    border-left: 3.5px solid #735384;
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 0.82rem;
+    color: #4a4458;
+    margin: 0.5rem 0 0.9rem 0;
+  }
+
+  /* ── Input Widgets & Buttons ────────────────────────────── */
   .stTextInput > div > div > input,
   .stTextArea > div > div > textarea,
   .stSelectbox > div > div {
     background: #faf9fd !important;
-    border: 1px solid #dcd1eb !important;
+    border: 1px solid #d8cde8 !important;
     border-radius: 10px !important;
     color: #1a1523 !important;
     font-size: 0.9rem !important;
@@ -631,7 +673,7 @@ st.markdown("""
     background: #ffffff !important;
   }
   .stTextInput > div > div > input::placeholder,
-  .stTextArea > div > div > textarea::placeholder { color: #9490a0 !important; }
+  .stTextArea > div > div > textarea::placeholder { color: #7a7488 !important; }
   .stTextInput label, .stTextArea label, .stSelectbox label,
   .stSlider label, .stFileUploader label, .stCheckbox label,
   .stCheckbox label p {
@@ -640,15 +682,14 @@ st.markdown("""
     font-size: 0.85rem !important;
   }
 
-  /* File uploader */
   section[data-testid="stFileUploaderDropzone"] {
     background: #faf9fd !important;
-    border: 1.5px dashed #cbbce0 !important;
+    border: 1.5px dashed #c7b6de !important;
     border-radius: 12px !important;
-    padding: 0.9rem !important;
+    padding: 0.85rem !important;
   }
   section[data-testid="stFileUploaderDropzone"] * {
-    color: #4a4458 !important;
+    color: #363042 !important;
   }
 
   /* Main Area Buttons */
@@ -659,15 +700,13 @@ st.markdown("""
     border: none !important;
     border-radius: 10px !important;
     font-weight: 600 !important;
-    font-size: 0.9rem !important;
-    padding: 0.6rem 1.2rem !important;
-    box-shadow: 0 3px 10px rgba(115, 83, 132, 0.25) !important;
-    transition: all 0.16s ease !important;
+    font-size: 0.92rem !important;
+    padding: 0.62rem 1.2rem !important;
+    box-shadow: 0 3px 10px rgba(115, 83, 132, 0.22) !important;
   }
   .stMain button[kind="primary"]:hover,
   .stMain [data-testid="stBaseButton-primary"]:hover {
     background: linear-gradient(135deg, #5f426e, #735384) !important;
-    transform: translateY(-1px) !important;
   }
   .stMain button[kind="primary"] p,
   .stMain [data-testid="stBaseButton-primary"] p {
@@ -679,44 +718,44 @@ st.markdown("""
   .stMain [data-testid="stBaseButton-secondary"],
   .stDownloadButton > button {
     background: #ffffff !important;
-    color: #4a4458 !important;
+    color: #363042 !important;
     border: 1px solid #d7c7ea !important;
     border-radius: 10px !important;
     font-weight: 600 !important;
-    font-size: 0.86rem !important;
+    font-size: 0.85rem !important;
   }
   .stMain button[kind="secondary"]:hover,
   .stMain [data-testid="stBaseButton-secondary"]:hover,
   .stDownloadButton > button:hover {
     background: #f5f1fa !important;
-    color: #6a4878 !important;
+    color: #5e3d70 !important;
     border-color: #735384 !important;
   }
   .stDownloadButton > button p {
-    color: #4a4458 !important;
+    color: #363042 !important;
   }
 
   /* ── Tabs ───────────────────────────────────────────────── */
   .stTabs [data-baseweb="tab-list"] {
     background: #ffffff !important;
     border: 1px solid #e8e0f0 !important;
-    border-radius: 14px !important;
-    padding: 5px !important;
+    border-radius: 12px !important;
+    padding: 4px !important;
     gap: 4px !important;
-    box-shadow: 0 1px 4px rgba(115, 83, 132, 0.04) !important;
+    overflow-x: auto !important;
   }
   .stTabs [data-baseweb="tab"] {
     background: transparent !important;
-    border-radius: 10px !important;
-    color: #6b6578 !important;
+    border-radius: 8px !important;
+    color: #5b5568 !important;
     font-weight: 600 !important;
     font-size: 0.84rem !important;
-    padding: 8px 16px !important;
-    border: none !important;
+    padding: 7px 14px !important;
+    white-space: nowrap !important;
   }
   .stTabs [aria-selected="true"] {
     background: #f1ecf7 !important;
-    color: #6a4878 !important;
+    color: #5e3d70 !important;
     font-weight: 700 !important;
   }
 
@@ -725,52 +764,67 @@ st.markdown("""
     background: #ffffff !important;
     border: 1px solid #e8e0f0 !important;
     border-radius: 14px !important;
-    padding: 15px 18px !important;
-    box-shadow: 0 2px 8px rgba(115, 83, 132, 0.04) !important;
+    padding: 14px 16px !important;
+    box-shadow: 0 2px 6px rgba(115, 83, 132, 0.04) !important;
   }
   div[data-testid="stMetricValue"] {
     color: #1a1523 !important;
     font-weight: 800 !important;
-    font-size: 1.65rem !important;
+    font-size: 1.55rem !important;
     font-family: 'Plus Jakarta Sans', sans-serif !important;
   }
   div[data-testid="stMetricLabel"] {
-    color: #6b6578 !important;
+    color: #5b5568 !important;
     font-weight: 600 !important;
     font-size: 0.78rem !important;
-    text-transform: uppercase !important;
-    letter-spacing: 0.05em !important;
   }
 
-  /* ── Dataframes / Tables ────────────────────────────────── */
-  .stDataFrame, .stTable {
-    background: #ffffff !important;
-    border: 1px solid #e8e0f0 !important;
-    border-radius: 12px !important;
-  }
-
-  /* ── Progress & Scrollbar ───────────────────────────────── */
   .stProgress > div > div > div { background: linear-gradient(90deg, #735384, #9b7fa8) !important; }
   ::-webkit-scrollbar { width: 6px; height: 6px; }
   ::-webkit-scrollbar-track { background: #f6f4fb; }
   ::-webkit-scrollbar-thumb { background: #d8cce8; border-radius: 3px; }
-  ::-webkit-scrollbar-thumb:hover { background: #b8a8d0; }
 </style>
 """, unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
-# Plotly Light Theme Helpers
+# System Readiness Check (Real Runtime Status, No Fake Values)
 # ---------------------------------------------------------------------------
 
-def plotly_light_layout(fig, height=360, title=None):
-  """Apply consistent Matchire-inspired light theme to all Plotly charts."""
+def check_system_readiness() -> dict:
+  """Inspects real status of required local components without forcing network downloads."""
+  from src import matcher as matcher_mod
+  spacy_ready = spacy_nlp is not None
+  graph_ready = skill_kg.graph.number_of_nodes() > 0
+  ml_ready = ml_model.model is not None
+  scorer_ready = hybrid_scorer is not None
+  sbert_cached = matcher_mod._sbert_model is not None
+
+  all_required_ready = spacy_ready and graph_ready and ml_ready and scorer_ready
+  return {
+    "overall_ready": all_required_ready,
+    "spacy_ready": spacy_ready,
+    "graph_ready": graph_ready,
+    "graph_nodes": skill_kg.graph.number_of_nodes(),
+    "graph_edges": skill_kg.graph.number_of_edges(),
+    "ml_ready": ml_ready,
+    "scorer_ready": scorer_ready,
+    "sbert_cached": sbert_cached,
+  }
+
+
+# ---------------------------------------------------------------------------
+# Plotly Light Theme & Minimal Pure-Python PDF Report Helpers
+# ---------------------------------------------------------------------------
+
+def plotly_light_layout(fig, height=340, title=None):
+  """Apply consistent accessible purple/white theme to all Plotly charts."""
   updates = dict(
     template="simple_white",
     height=height,
     paper_bgcolor="rgba(0,0,0,0)",
     plot_bgcolor="rgba(246,244,251,0.35)",
-    font=dict(family="Inter, sans-serif", color="#5b5568", size=12),
+    font=dict(family="Inter, sans-serif", color="#4a4458", size=12),
     margin=dict(l=20, r=20, t=44 if title else 24, b=24),
   )
   if title:
@@ -783,18 +837,18 @@ def plotly_light_layout(fig, height=360, title=None):
   fig.update_xaxes(
     gridcolor="rgba(115,83,132,0.08)",
     linecolor="rgba(115,83,132,0.16)",
-    tickfont=dict(color="#6b6578"),
+    tickfont=dict(color="#5b5568"),
   )
   fig.update_yaxes(
     gridcolor="rgba(115,83,132,0.08)",
     linecolor="rgba(115,83,132,0.16)",
-    tickfont=dict(color="#6b6578"),
+    tickfont=dict(color="#5b5568"),
   )
   return fig
 
 
 def build_score_donut(score_value: float) -> go.Figure:
-  """Create a clean Matchire-style donut gauge for the overall resume score."""
+  """Create a clean donut gauge for the Overall Match Score / readiness."""
   val = max(0.0, min(100.0, float(score_value or 0)))
   remainder = max(0.0, 100.0 - val)
   ring_color = "#735384" if val >= 65 else ("#d97706" if val >= 40 else "#dc2626")
@@ -802,7 +856,7 @@ def build_score_donut(score_value: float) -> go.Figure:
   fig = go.Figure(data=[
     go.Pie(
       values=[val, remainder],
-      labels=["Score", "Gap"],
+      labels=["Score", "Remaining"],
       hole=0.72,
       sort=False,
       direction="clockwise",
@@ -812,14 +866,14 @@ def build_score_donut(score_value: float) -> go.Figure:
     )
   ])
   fig.update_layout(
-    height=210,
+    height=205,
     margin=dict(l=8, r=8, t=8, b=8),
     paper_bgcolor="rgba(0,0,0,0)",
     plot_bgcolor="rgba(0,0,0,0)",
     showlegend=False,
     annotations=[
       dict(
-        text=f"<b>{val:.0f}</b><br><span style='font-size:11px;color:#6b6578;'>out of 100</span>",
+        text=f"<b>{val:.0f}</b><br><span style='font-size:11px;color:#5b5568;'>out of 100</span>",
         x=0.5,
         y=0.5,
         font=dict(size=24, color="#1a1523", family="Plus Jakarta Sans"),
@@ -830,8 +884,77 @@ def build_score_donut(score_value: float) -> go.Figure:
   return fig
 
 
+def _pdf_escape(text: str) -> str:
+  """Sanitize text to Latin-1 printable characters and escape PDF literal parentheses."""
+  clean = text.encode("latin-1", "replace").decode("latin-1")
+  return clean.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def build_pdf_report_bytes(report_lines: list[str]) -> bytes:
+  """Generates a valid single/multi-page PDF report without external PDF libraries."""
+  lines_per_page = 46
+  pages_lines = [
+    report_lines[i:i + lines_per_page]
+    for i in range(0, max(1, len(report_lines)), lines_per_page)
+  ]
+
+  objects: list[bytes] = []
+  # 1: Catalog, 2: Pages placeholder, 3: Font
+  objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+  objects.append(b"")  # placeholder for Pages object (id 2)
+  objects.append(b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+
+  page_ids = []
+  next_id = 4
+  for page_chunk in pages_lines:
+    stream_cmds = ["BT", "/F1 10 Tf", "50 755 Td", "14 TL"]
+    for idx, line in enumerate(page_chunk):
+      escaped = _pdf_escape(line[:95])
+      if idx == 0:
+        stream_cmds.append(f"({escaped}) Tj")
+      else:
+        stream_cmds.append(f"T* ({escaped}) Tj")
+    stream_cmds.append("ET")
+    stream_bytes = "\n".join(stream_cmds).encode("latin-1")
+
+    content_id = next_id
+    page_id = next_id + 1
+    next_id += 2
+
+    objects.append(
+      f"{content_id} 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("latin-1")
+      + stream_bytes
+      + b"\nendstream\nendobj\n"
+    )
+    objects.append(
+      f"{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+      f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>\nendobj\n".encode("latin-1")
+    )
+    page_ids.append(page_id)
+
+  kids_str = " ".join(f"{pid} 0 R" for pid in page_ids)
+  objects[1] = f"2 0 obj\n<< /Type /Pages /Kids [{kids_str}] /Count {len(page_ids)} >>\nendobj\n".encode("latin-1")
+
+  pdf_buf = bytearray(b"%PDF-1.4\n")
+  offsets = [0]
+  for obj in objects:
+    offsets.append(len(pdf_buf))
+    pdf_buf.extend(obj)
+
+  xref_pos = len(pdf_buf)
+  pdf_buf.extend(f"xref\n0 {len(offsets)}\n".encode("latin-1"))
+  pdf_buf.extend(b"0000000000 65535 f \n")
+  for off in offsets[1:]:
+    pdf_buf.extend(f"{off:010d} 00000 n \n".encode("latin-1"))
+
+  pdf_buf.extend(
+    f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("latin-1")
+  )
+  return bytes(pdf_buf)
+
+
 # ---------------------------------------------------------------------------
-# Helpers
+# UI Formatting Helpers
 # ---------------------------------------------------------------------------
 
 def score_color(val):
@@ -854,10 +977,10 @@ def score_tier_badge(val) -> tuple[str, str]:
   except (ValueError, TypeError):
     return "Pending", "pill-plum"
   if v >= 75:
-    return "Strong Match", "pill-green"
+    return "Strong Alignment", "pill-green"
   if v >= 50:
-    return "Moderate Fit", "pill-amber"
-  return "Needs Upskilling", "pill-red"
+    return "Moderate Alignment", "pill-amber"
+  return "Developing Alignment", "pill-red"
 
 
 def health_bar_html(label: str, pct: float, color: str = "#735384") -> str:
@@ -873,15 +996,21 @@ def health_bar_html(label: str, pct: float, color: str = "#735384") -> str:
 
 
 # ---------------------------------------------------------------------------
-# Session State Initialization
+# Session State & Callbacks
 # ---------------------------------------------------------------------------
 
+ROLE_OPTIONS = ["(Optional — Search or Select Role)"] + [r.title() for r in ROLE_SKILL_DB.keys()] + ["Custom Role"]
+
 DEFAULTS = {
-  "active_nav": "Resume Analyzer",
+  "active_nav": "Skill Analyzer",
+  "role_select_val": "(Optional — Search or Select Role)",
   "target_role_val": "",
   "manual_skills_val": "",
   "jd_input_val": "",
   "github_input_val": "",
+  "cfg_threshold": 0.65,
+  "cfg_resume_weight": 0.60,
+  "cfg_use_sbert": True,
   "analysis_payload": None,
 }
 for k, v in DEFAULTS.items():
@@ -889,38 +1018,49 @@ for k, v in DEFAULTS.items():
     st.session_state[k] = v
 
 
-def load_demo_profile(role: str, skills: str, github_user: str, jd: str):
-  st.session_state.target_role_val = role
+def _reset_advanced_settings():
+  st.session_state.cfg_threshold = 0.65
+  st.session_state.cfg_resume_weight = 0.60
+  st.session_state.cfg_use_sbert = True
+
+
+def _load_demo(role_select: str, custom_role: str, skills: str, github_user: str, jd: str):
+  st.session_state.role_select_val = role_select
+  st.session_state.target_role_val = custom_role
   st.session_state.manual_skills_val = skills
   st.session_state.github_input_val = github_user
   st.session_state.jd_input_val = jd
-  st.session_state.active_nav = "Resume Analyzer"
+  st.session_state.active_nav = "Skill Analyzer"
   st.session_state.analysis_payload = None
 
 
+def _clear_inputs():
+  _load_demo("(Optional — Search or Select Role)", "", "", "", "")
+
+
 # ---------------------------------------------------------------------------
-# Sidebar: Main Menu, Quick Samples & Engine Controls
+# Sidebar: Navigation, Try a Demo & Collapsed Advanced Settings
 # ---------------------------------------------------------------------------
 
 NAV_ITEMS = [
-  ("Resume Analyzer", "📊  Resume Analyzer"),
-  ("Skill Graph", "🌐  Skill Graph & Roles"),
-  ("Architecture", "🧠  Pipeline Architecture"),
-  ("System Health", "⚡  System Diagnostics"),
+  ("Skill Analyzer", "Skill Analyzer"),
+  ("Skill Map", "Skill Map"),
+  ("How It Works", "How It Works"),
+  ("System Status", "System Status"),
 ]
 
 with st.sidebar:
-  st.markdown("""
-  <div style="display:flex; align-items:center; gap:11px; padding:4px 2px 14px 2px; border-bottom:1px solid #ede8f4; margin-bottom:10px;">
-    <div style="width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg,#735384,#9b7fa8); display:flex; align-items:center; justify-content:center; font-size:1.1rem; color:#ffffff; flex-shrink:0;">🎯</div>
+  st.markdown(f"""
+  <div style="display:flex; align-items:center; gap:11px; padding:4px 2px 12px 2px; border-bottom:1px solid #ede8f4; margin-bottom:10px;">
+    <div style="width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg,#735384,#8d6ca0); display:flex; align-items:center; justify-content:center; font-size:1rem; color:#ffffff; font-weight:800; flex-shrink:0;">M</div>
     <div>
-      <div style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1.1rem; font-weight:800; color:#1a1523; line-height:1.1;">MoSSGA</div>
-      <div style="font-size:0.72rem; color:#6b6578; font-weight:500;">Resume &amp; Talent Intelligence</div>
+      <div style="font-family:'Plus Jakarta Sans',sans-serif; font-size:1.08rem; font-weight:800; color:#1a1523; line-height:1.1;">MoSSGA Pro</div>
+      <div style="font-size:0.72rem; color:#5b5568; font-weight:600;">{TAGLINE}</div>
     </div>
   </div>
   """, unsafe_allow_html=True)
 
-  st.markdown('<div class="sidebar-section-title">Main Menu</div>', unsafe_allow_html=True)
+  st.markdown('<div class="sidebar-section-title">Navigation</div>', unsafe_allow_html=True)
   for page_key, page_label in NAV_ITEMS:
     is_active = st.session_state.active_nav == page_key
     if st.button(
@@ -932,80 +1072,122 @@ with st.sidebar:
       st.session_state.active_nav = page_key
       st.rerun()
 
-  st.markdown('<div class="sidebar-section-title">Sample Candidate Profiles</div>', unsafe_allow_html=True)
-  st.caption("Auto-fill role, skills, GitHub & JD:")
+  st.markdown('<div class="sidebar-section-title">Try a Demo</div>', unsafe_allow_html=True)
+  st.caption("Select a sample profile to auto-fill the inputs:")
 
-  if st.button("🤖 Load ML Engineer Sample", use_container_width=True, type="secondary"):
-    load_demo_profile(
-      role="Machine Learning Engineer",
-      skills="Python, PyTorch, Scikit-learn, SQL, Docker, MLOps, NLP",
-      github_user="suryanshagrawal21",
-      jd="Seeking a Machine Learning Engineer proficient in Python, PyTorch, Scikit-learn, Docker, Kubernetes, and MLOps to architect and deploy production AI models.",
-    )
-    st.rerun()
-
-  if st.button("💻 Load Full Stack Sample", use_container_width=True, type="secondary"):
-    load_demo_profile(
-      role="Full Stack Developer",
-      skills="JavaScript, TypeScript, React, Node.js, Express, PostgreSQL, Git, Docker",
-      github_user="suryanshagrawal21",
-      jd="Looking for a Full Stack Developer skilled in React, Node.js, TypeScript, PostgreSQL, REST APIs, CI/CD, and Docker to build scalable web applications.",
-    )
-    st.rerun()
-
-  if st.button("📊 Load Data Scientist Sample", use_container_width=True, type="secondary"):
-    load_demo_profile(
-      role="Data Scientist",
-      skills="Python, SQL, Pandas, NumPy, Statistics, Machine Learning, Data Visualization",
-      github_user="suryanshagrawal21",
-      jd="Data Scientist required with strong foundation in Python, SQL, Pandas, Statistics, Feature Engineering, TensorFlow, and Machine Learning.",
-    )
-    st.rerun()
-
-  st.markdown('<div class="sidebar-section-title">Engine Parameters</div>', unsafe_allow_html=True)
-  semantic_threshold = st.slider(
-    "Semantic Match Threshold", min_value=0.50, max_value=0.95, value=0.65, step=0.05
+  st.button(
+    "Machine Learning Engineer",
+    key="demo_ml",
+    use_container_width=True,
+    type="secondary",
+    on_click=_load_demo,
+    args=(
+      "Ml Engineer",
+      "Machine Learning Engineer",
+      "Python, PyTorch, Scikit-learn, SQL, Docker, MLOps, NLP",
+      "suryanshagrawal21",
+      "Seeking a Machine Learning Engineer proficient in Python, PyTorch, Scikit-learn, Docker, Kubernetes, and MLOps to build and deploy production AI models.",
+    ),
   )
-  resume_weight = st.slider(
-    "Resume Evidence Weight", min_value=0.1, max_value=0.9, value=0.6, step=0.1
-  )
-  st.caption(f"Weight split: **Resume {int(round(resume_weight*100))}%** · **GitHub {int(round((1.0 - resume_weight)*100))}%**")
 
-  st.markdown('<div class="sidebar-section-title">Active Engines</div>', unsafe_allow_html=True)
-  st.markdown("""
-  <div style="background:#f9f7fc; border:1px solid #ece6f4; border-radius:12px; padding:10px 12px; font-size:0.78rem; color:#5b5568; line-height:1.8;">
-    <div><span style="color:#735384;">●</span> <b style="color:#1a1523;">SBERT:</b> all-MiniLM-L6-v2</div>
-    <div><span style="color:#059669;">●</span> <b style="color:#1a1523;">Scorer:</b> XGBoost + Graph</div>
-    <div><span style="color:#2563eb;">●</span> <b style="color:#1a1523;">NLP:</b> spaCy en_core_web_sm</div>
-  </div>
-  """, unsafe_allow_html=True)
+  st.button(
+    "Full Stack Developer",
+    key="demo_fs",
+    use_container_width=True,
+    type="secondary",
+    on_click=_load_demo,
+    args=(
+      "Full Stack Developer",
+      "Full Stack Developer",
+      "JavaScript, TypeScript, React, Node.js, Express, PostgreSQL, Git, Docker",
+      "suryanshagrawal21",
+      "Looking for a Full Stack Developer skilled in React, Node.js, TypeScript, PostgreSQL, REST APIs, CI/CD, and Docker to build scalable web applications.",
+    ),
+  )
+
+  st.button(
+    "Data Scientist",
+    key="demo_ds",
+    use_container_width=True,
+    type="secondary",
+    on_click=_load_demo,
+    args=(
+      "Data Scientist",
+      "Data Scientist",
+      "Python, SQL, Pandas, NumPy, Statistics, Machine Learning, Data Visualization",
+      "suryanshagrawal21",
+      "Data Scientist required with strong skills in Python, SQL, Pandas, Statistics, TensorFlow, and Machine Learning.",
+    ),
+  )
+
+  st.markdown('<div class="sidebar-section-title">Configuration</div>', unsafe_allow_html=True)
+  with st.expander("⚙️ Advanced Settings", expanded=False):
+    st.caption("Default values match the submitted research parameters.")
+    semantic_threshold = st.slider(
+      "Skill Matching Strictness",
+      min_value=0.50,
+      max_value=0.95,
+      step=0.05,
+      key="cfg_threshold",
+      help="Controls how closely two skill names must relate semantically (default: 0.65). Higher values are stricter.",
+    )
+    resume_weight = st.slider(
+      "Resume Importance",
+      min_value=0.10,
+      max_value=0.90,
+      step=0.10,
+      key="cfg_resume_weight",
+      help="Controls how much weight is given to skills found in your resume versus GitHub projects (default: 0.60 / 60%).",
+    )
+    github_weight = round(1.0 - resume_weight, 2)
+    st.markdown(
+      f"<div style='font-size:0.8rem; color:#4a4458; background:#ffffff; border:1px solid #e6dff0; border-radius:8px; padding:8px 10px; margin-bottom:8px;'>"
+      f"<b>Resume Importance:</b> {int(round(resume_weight * 100))}%<br>"
+      f"<b>GitHub Importance:</b> {int(round(github_weight * 100))}%<br>"
+      f"<span style='font-size:0.74rem; color:#6b6578;'>GitHub Importance balances Resume Importance automatically.</span>"
+      f"</div>",
+      unsafe_allow_html=True,
+    )
+    use_sbert = st.checkbox(
+      "Use Deep Semantic Matching (SBERT)",
+      key="cfg_use_sbert",
+      help="Uses Sentence-BERT embeddings to compare full resume and job description meaning alongside keyword TF-IDF.",
+    )
+    st.button(
+      "Reset to Default Settings",
+      key="btn_reset_defaults",
+      use_container_width=True,
+      type="secondary",
+      on_click=_reset_advanced_settings,
+    )
 
 
 # ---------------------------------------------------------------------------
-# Top Workspace Header Bar
+# Top Workspace Bar & Real Overall Readiness Check
 # ---------------------------------------------------------------------------
 
 active_page = st.session_state.active_nav
+readiness = check_system_readiness()
+status_cls = "status-ready" if readiness["overall_ready"] else "status-degraded"
+dot_cls = "status-dot-green" if readiness["overall_ready"] else "status-dot-amber"
+status_txt = "System Ready" if readiness["overall_ready"] else "Partial Readiness"
 
 st.markdown(f"""
 <header class="mossga-topbar">
   <div class="topbar-left">
-    <div class="brand-logo-mark">🎯</div>
+    <div class="brand-logo-mark">M</div>
     <div>
-      <div class="topbar-crumb">Main Menu &rsaquo; {html.escape(active_page)}</div>
-      <div class="topbar-title">MoSSGA Workspace <span class="brand-badge">PRO v2.4</span></div>
+      <div class="topbar-crumb">{html.escape(active_page)}</div>
+      <div class="topbar-title">MoSSGA Pro <span class="brand-badge">{TAGLINE}</span></div>
     </div>
   </div>
   <div class="nav-right">
-    <div class="status-live">
-      <span class="pulse-dot"></span>
-      All Engines Live
+    <div class="{status_cls}" title="Checks whether core NLP, Skill Connections graph, and scoring modules are loaded.">
+      <span class="{dot_cls}"></span>
+      {status_txt}
     </div>
     <a href="https://github.com/suryanshagrawal21/MoSSGA" target="_blank" class="nav-gh-btn">
-      <svg height="14" width="14" viewBox="0 0 16 16" fill="currentColor">
-        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
-      </svg>
-      GitHub Repo
+      GitHub Repository
     </a>
   </div>
 </header>
@@ -1013,30 +1195,25 @@ st.markdown(f"""
 
 
 # ---------------------------------------------------------------------------
-# VIEW 2: Skill Graph & Roles
+# VIEW 2: Skill Map (formerly Skill Graph)
 # ---------------------------------------------------------------------------
 
-def render_skill_graph_view():
+def render_skill_map_view():
   st.markdown("""
   <div class="glass-card">
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-      <div>
-        <span class="hero-badge">🌐 KNOWLEDGE GRAPH &amp; ROLE BENCHMARKS</span>
-        <h2 style="margin:8px 0 4px 0;">Workforce Skill Graph &amp; Ontology Explorer</h2>
-        <p style="color:#6b6578; margin:0; font-size:0.94rem;">
-          Explore hierarchical skill dependencies, prerequisite chains, and standardized role expectations.
-        </p>
-      </div>
-      <div style="font-size:2.4rem;">🧬</div>
-    </div>
+    <span class="hero-badge">SKILL CONNECTIONS &amp; ROLE BENCHMARKS</span>
+    <h2 style="margin:8px 0 4px 0;">Skill Map &amp; Role Benchmarks</h2>
+    <p style="color:#4a4458; margin:0; font-size:0.93rem;">
+      Explore prerequisite skill connections and see typical foundational, intermediate, and advanced skills for common tech roles.
+    </p>
   </div>
   """, unsafe_allow_html=True)
 
-  tab_ont1, tab_ont2 = st.tabs(["📋 Role Benchmark Matrix", "🔗 Ontological Prerequisites & Taxonomy"])
+  tab_ont1, tab_ont2 = st.tabs(["Role Skill Benchmarks", "Skill Connections & Prerequisites"])
 
   with tab_ont1:
     selected_role = st.selectbox(
-      "Select Benchmark Role",
+      "Select a Role to Explore",
       options=list(ROLE_SKILL_DB.keys()),
       format_func=lambda r: r.title(),
     )
@@ -1045,17 +1222,17 @@ def render_skill_graph_view():
     c1, c2, c3 = st.columns(3, gap="medium")
     with c1:
       with st.container(border=True):
-        st.markdown("#### 🟢 Core Foundations")
+        st.markdown("#### Core Foundations")
         badges = "".join(f'<span class="skill-badge-green">{html.escape(s.title())}</span>' for s in role_data.get("core", []))
         st.markdown(badges or "*None listed*", unsafe_allow_html=True)
     with c2:
       with st.container(border=True):
-        st.markdown("#### 🔵 Intermediate Applied")
+        st.markdown("#### Intermediate Applied")
         badges = "".join(f'<span class="skill-badge-blue">{html.escape(s.title())}</span>' for s in role_data.get("intermediate", []))
         st.markdown(badges or "*None listed*", unsafe_allow_html=True)
     with c3:
       with st.container(border=True):
-        st.markdown("#### 🟣 Advanced Architecture")
+        st.markdown("#### Advanced & Architecture")
         badges = "".join(f'<span class="skill-badge">{html.escape(s.title())}</span>' for s in role_data.get("advanced", []))
         st.markdown(badges or "*None listed*", unsafe_allow_html=True)
 
@@ -1063,7 +1240,7 @@ def render_skill_graph_view():
     role_counts = pd.DataFrame([
       {"Tier": "Core Foundations", "Skills": len(role_data.get("core", []))},
       {"Tier": "Intermediate Applied", "Skills": len(role_data.get("intermediate", []))},
-      {"Tier": "Advanced Architecture", "Skills": len(role_data.get("advanced", []))},
+      {"Tier": "Advanced & Architecture", "Skills": len(role_data.get("advanced", []))},
     ])
     fig_bench = px.bar(
       role_counts,
@@ -1071,27 +1248,24 @@ def render_skill_graph_view():
       y="Skills",
       color="Tier",
       color_discrete_map={
-        "Core Foundations": "#10b981",
-        "Intermediate Applied": "#3b82f6",
-        "Advanced Architecture": "#735384",
+        "Core Foundations": "#059669",
+        "Intermediate Applied": "#2563eb",
+        "Advanced & Architecture": "#735384",
       },
     )
-    plotly_light_layout(fig_bench, height=320, title=f"Skill Distribution — {selected_role.title()}")
+    plotly_light_layout(fig_bench, height=310, title=f"Skill Tier Distribution — {selected_role.title()}")
     fig_bench.update_layout(showlegend=False)
     st.plotly_chart(fig_bench, use_container_width=True)
 
   with tab_ont2:
     kg = SkillKnowledgeGraph()
-    nodes_cnt = kg.graph.number_of_nodes()
-    edges_cnt = kg.graph.number_of_edges()
-
     m1, m2, m3 = st.columns(3)
-    m1.metric("Ontology Concept Nodes", nodes_cnt)
-    m2.metric("Dependency Edges", edges_cnt)
-    m3.metric("Taxonomy Categories", len({v.get("type", "skill") for v in SKILL_TAXONOMY.values()}))
+    m1.metric("Skill Nodes", kg.graph.number_of_nodes())
+    m2.metric("Connection Edges", kg.graph.number_of_edges())
+    m3.metric("Skill Categories", len({v.get("type", "skill") for v in SKILL_TAXONOMY.values()}))
 
     selected_skill = st.selectbox(
-      "Select Skill to Inspect Prerequisite Chain",
+      "Select a Skill to View Prerequisites & Related Skills",
       options=sorted(list(SKILL_TAXONOMY.keys())),
       format_func=lambda s: s.title(),
     )
@@ -1104,12 +1278,12 @@ def render_skill_graph_view():
     prereq_badges = (
       "".join(f'<span class="skill-badge-red">{html.escape(p.title())}</span>' for p in prereqs)
       if prereqs
-      else '<span style="color:#6b6578; font-size:0.88rem;">No strict prerequisites — foundational skill</span>'
+      else '<span style="color:#5b5568; font-size:0.88rem;">No strict prerequisites listed — foundational skill</span>'
     )
     related_badges = (
       "".join(f'<span class="skill-badge">{html.escape(r.title())}</span>' for r in related)
       if related
-      else '<span style="color:#6b6578; font-size:0.88rem;">No direct co-occurring links</span>'
+      else '<span style="color:#5b5568; font-size:0.88rem;">No direct related links listed</span>'
     )
 
     st.markdown(f"""
@@ -1119,12 +1293,12 @@ def render_skill_graph_view():
         <span class="mode-badge mode-full">{html.escape(sk_type)}</span>
       </div>
       <hr style="border-color:#ede8f4; margin:12px 0;" />
-      <div style="margin-bottom:14px;">
-        <div style="font-weight:700; color:#b91c1c; margin-bottom:6px; font-size:0.88rem;">⚠️ Required Prerequisites</div>
+      <div style="margin-bottom:12px;">
+        <div style="font-weight:700; color:#991b1b; margin-bottom:6px; font-size:0.88rem;">Recommended Prerequisites</div>
         {prereq_badges}
       </div>
       <div>
-        <div style="font-weight:700; color:#6a4878; margin-bottom:6px; font-size:0.88rem;">🔄 Related Technologies</div>
+        <div style="font-weight:700; color:#5e3d70; margin-bottom:6px; font-size:0.88rem;">Related Technologies</div>
         {related_badges}
       </div>
     </div>
@@ -1132,100 +1306,157 @@ def render_skill_graph_view():
 
 
 # ---------------------------------------------------------------------------
-# VIEW 3: Pipeline Architecture
+# VIEW 3: How It Works (Simple Explanation + Technical Research Methodology)
 # ---------------------------------------------------------------------------
 
-def render_architecture_view():
-  st.markdown("""
+def render_how_it_works_view():
+  st.markdown(f"""
   <div class="glass-card">
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-      <div>
-        <span class="hero-badge">🧠 SYSTEM ARCHITECTURE &amp; METHODOLOGY</span>
-        <h2 style="margin:8px 0 4px 0;">MoSSGA 5-Stage Intelligence Pipeline</h2>
-        <p style="color:#6b6578; margin:0; font-size:0.94rem;">
-          Hybrid resume evaluation combining Dense Transformers (Sentence-BERT), Cross-Modal Fusion, and Knowledge Graph Reasoning.
-        </p>
-      </div>
-      <div style="font-size:2.4rem;">⚙️</div>
-    </div>
+    <span class="hero-badge">B.TECH RESEARCH METHODOLOGY</span>
+    <h2 style="margin:8px 0 4px 0;">{RESEARCH_PROJECT_TITLE}</h2>
+    <p style="color:#4a4458; margin:0; font-size:0.93rem;">
+      Learn how MoSSGA Pro evaluates resumes, GitHub code, and job descriptions in plain language and technical detail.
+    </p>
   </div>
   """, unsafe_allow_html=True)
 
-  stages = [
-    ("Stage 1: Multi-Modal Ingestion", "📄 PDF/DOCX Parser + 🐙 GitHub Profiler", "Extracts resume sections (education, experience, projects, skills) alongside repository languages and complexity metrics.", "#2563eb"),
-    ("Stage 2: Dense Semantic Mapping", "⚡ Sentence-BERT (all-MiniLM-L6-v2) 384d Embeddings", "Projects candidate and job skills into vector space so synonyms like 'ML' ↔ 'Machine Learning' or 'JS' ↔ 'JavaScript' match accurately.", "#735384"),
-    ("Stage 3: Cross-Modal Confidence Fusion", "🧬 Source Triangulation & Weighting", "Scores skills higher when verified across both resume claims and real GitHub repository evidence.", "#9333ea"),
-    ("Stage 4: Knowledge Graph Reasoning", "🕸️ NetworkX DiGraph Traversal", "Evaluates prerequisite chains and highlights missing foundational competencies before advanced tools.", "#db2777"),
-    ("Stage 5: Hybrid Calibrated Scoring", "🎯 Semantic + Graph + XGBoost Regressor", "Combines semantic alignment, graph coverage, and predicted gap severity into a calibrated 0–100 score.", "#059669"),
-  ]
+  hw_tab1, hw_tab2 = st.tabs(["Simple Explanation", "Technical Details & Research Methodology"])
 
-  for title, subtitle, desc, color in stages:
-    st.markdown(f"""
-    <div class="glass-card" style="border-left:4px solid {color}; padding:16px 20px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-        <h4 style="margin:0;">{html.escape(title)}</h4>
-        <span class="kpi-pill pill-plum">ACTIVE STAGE</span>
+  with hw_tab1:
+    simple_steps = [
+      ("1. Read Your Resume & GitHub", "MoSSGA extracts text and sections (education, experience, projects, skills) from your PDF or DOCX resume, and inspects your public GitHub repositories for languages, topics, and project details.", "#2563eb"),
+      ("2. Match Skill Meanings (Not Just Exact Words)", "Instead of failing when a resume says 'ML' and a job asks for 'Machine Learning', the Skill Match layer compares skill meanings using Sentence-BERT embeddings and common synonyms.", "#735384"),
+      ("3. Combine Resume & GitHub Signals", "Skills backed by both your resume and GitHub code receive higher confidence. Skills found only on GitHub are flagged so you remember to add them to your resume.", "#9333ea"),
+      ("4. Check Skill Connections", "Using a Skill Connections map, MoSSGA checks whether a missing job skill also depends on foundational skills (for example, Python before Machine Learning).", "#db2777"),
+      ("5. Build Your Score & Learning Plan", "The scoring engine combines Skill Match, Skill Connections coverage, and a gap-severity predictor to compute your Overall Match Score and suggest What to Learn Next.", "#059669"),
+    ]
+    for title, desc, color in simple_steps:
+      st.markdown(f"""
+      <div class="glass-card" style="border-left:4px solid {color}; padding:15px 18px;">
+        <h4 style="margin:0 0 6px 0;">{html.escape(title)}</h4>
+        <p style="color:#4a4458; font-size:0.9rem; margin:0;">{html.escape(desc)}</p>
       </div>
-      <div style="color:{color}; font-size:0.88rem; font-weight:700; margin:6px 0 4px 0;">{html.escape(subtitle)}</div>
-      <p style="color:#5b5568; font-size:0.88rem; margin:0;">{html.escape(desc)}</p>
+      """, unsafe_allow_html=True)
+
+  with hw_tab2:
+    st.markdown("""
+    <div class="glass-card">
+      <h3 style="margin-top:0;">Hybrid Tripartite Scoring Formula</h3>
+      <p style="margin-bottom:8px;">
+        The backend combines three signals into the <b>Overall Match Score</b> (<code>src/hybrid_scorer.py</code>):
+      </p>
+    </div>
+    """, unsafe_allow_html=True)
+    st.latex(r"\text{Final Score} = (0.4 \times \text{Semantic Score}) + (0.3 \times \text{Graph Score}) + (0.3 \times \text{ML Prediction Component})")
+
+    stages = [
+      (
+        "Stage 1: Multi-Modal Ingestion & NLP",
+        "pdfminer.six + python-docx + spaCy (en_core_web_sm) + GitHub REST API",
+        "Extracts resume text and sections alongside public GitHub repository languages, topics, descriptions, stars, forks, and complexity metrics. Cleans and lemmatizes text with spaCy while extracting curated skills via whole-word regex matching.",
+        "#2563eb",
+      ),
+      (
+        "Stage 2: Semantic Matching (SBERT)",
+        "Sentence-BERT all-MiniLM-L6-v2 (384-dimensional embeddings) + Alias Resolution",
+        "Resolves abbreviations via SKILL_ALIASES and computes cosine similarity between embedded candidate skills and job description requirements, plus optional full-document TF-IDF and SBERT cosine similarity.",
+        "#735384",
+      ),
+      (
+        "Stage 3: Cross-Modal Fusion",
+        "Multi-Source Confidence Weighting (Default: Resume 0.60, GitHub 0.40)",
+        "Computes confidence scores per skill: min(w_resume + w_github, 1.0) when verified by both sources, w_resume × 0.80 for resume-only skills, and w_github × 0.75 for GitHub-only skills.",
+        "#9333ea",
+      ),
+      (
+        "Stage 4: Skill Connections (Knowledge Graph)",
+        "NetworkX DiGraph Ontology (SKILL_TAXONOMY)",
+        "Scores exact matches (1.0) and partial credit (0.5) when prerequisite or related skills exist in the graph, and traverses incoming prerequisite edges to explain missing foundations.",
+        "#db2777",
+      ),
+      (
+        "Stage 5: ML Gap Severity Regressor",
+        "XGBoost Regressor (n_estimators=50, max_depth=3)",
+        "Takes 4 normalized features [semantic_score, graph_score, norm_missing, norm_total] to predict gap severity in [0, 1], converted to an ML component score via (1.0 - severity_prediction) × 100.",
+        "#059669",
+      ),
+    ]
+    for title, subtitle, desc, color in stages:
+      st.markdown(f"""
+      <div class="glass-card" style="border-left:4px solid {color}; padding:15px 18px;">
+        <h4 style="margin:0;">{html.escape(title)}</h4>
+        <div style="color:{color}; font-size:0.86rem; font-weight:700; margin:5px 0;">{html.escape(subtitle)}</div>
+        <p style="color:#4a4458; font-size:0.88rem; margin:0;">{html.escape(desc)}</p>
+      </div>
+      """, unsafe_allow_html=True)
+
+    st.markdown("### Architectural Comparison")
+    comp_df = pd.DataFrame([
+      {"Dimension": "Skill Matching", "Traditional Keyword ATS": "Exact string matches only", "MoSSGA Research Pipeline": "Canonical alias normalization + 384d SBERT cosine similarity"},
+      {"Dimension": "Evidence Source", "Traditional Keyword ATS": "Resume text only", "MoSSGA Research Pipeline": "Cross-modal fusion of resume text and GitHub repositories"},
+      {"Dimension": "Skill Dependencies", "Traditional Keyword ATS": "Flat list of keywords", "MoSSGA Research Pipeline": "Directed Knowledge Graph tracks prerequisites & related skills"},
+      {"Dimension": "Score Calibration", "Traditional Keyword ATS": "Simple keyword count ratio", "MoSSGA Research Pipeline": "Weighted Semantic (0.4) + Graph (0.3) + XGBoost ML (0.3)"},
+    ])
+    st.dataframe(comp_df, use_container_width=True, hide_index=True)
+
+    st.markdown("### Research Evaluation Context & Limitations")
+    st.markdown("""
+    <div class="glass-card">
+      <ul style="margin:0; padding-left:1.2rem; line-height:1.65;">
+        <li><b>Experimental Benchmark (<code>evaluate_hybrid.py</code>):</b> Evaluated across 20 simulated candidate profiles (5 base skill combinations) comparing SBERT-only matching against the Hybrid scorer. The hybrid score penalizes missing foundational prerequisites while giving partial graph credit for adjacent skills.</li>
+        <li><b>Curated Extraction Scope:</b> Skill extraction relies on the curated <code>COMMON_SKILLS</code> dictionary and <code>SKILL_TAXONOMY</code> ontology; emerging or niche domain skills outside these lists may not be captured automatically.</li>
+        <li><b>ML Severity Model Training:</b> If no custom trained model is supplied at <code>data/ml_model.pkl</code>, the XGBoost regressor initializes using deterministic synthetic training data (<code>seed=42</code>) to model expected gap-severity behavior.</li>
+        <li><b>Interpretation Caveat:</b> Match scores summarize text and repository overlap against the pasted job description; they are <b>not</b> a hiring probability, and undetected skills do not prove a candidate lacks them.</li>
+      </ul>
     </div>
     """, unsafe_allow_html=True)
 
-  st.markdown("### Why MoSSGA Beats Traditional Keyword ATS")
-  comp_df = pd.DataFrame([
-    {"Dimension": "Semantic Understanding", "Traditional Keyword ATS": "Exact string matches (misses synonyms)", "MoSSGA Multi-Modal": "384d Dense Vector Cosine + alias normalization"},
-    {"Dimension": "Skill Verification", "Traditional Keyword ATS": "Unverified resume keywords", "MoSSGA Multi-Modal": "Cross-validated against GitHub codebases"},
-    {"Dimension": "Prerequisite Awareness", "Traditional Keyword ATS": "Flat keyword list", "MoSSGA Multi-Modal": "Graph reasoning identifies missing prerequisites"},
-    {"Dimension": "Scoring Calibration", "Traditional Keyword ATS": "Simple keyword counter", "MoSSGA Multi-Modal": "Weighted Semantic + Graph + ML Regressor"},
-  ])
-  st.dataframe(comp_df, use_container_width=True, hide_index=True)
-
 
 # ---------------------------------------------------------------------------
-# VIEW 4: System Diagnostics
+# VIEW 4: System Status (Detailed Technical Indicators & Live Checks)
 # ---------------------------------------------------------------------------
 
-def render_system_health_view():
+def render_system_status_view():
   st.markdown("""
   <div class="glass-card">
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-      <div>
-        <span class="hero-badge">⚡ TELEMETRY &amp; RUNTIME DIAGNOSTICS</span>
-        <h2 style="margin:8px 0 4px 0;">System Diagnostics &amp; Service Health</h2>
-        <p style="color:#6b6578; margin:0; font-size:0.94rem;">
-          Verify NLP transformers, ML artifacts, external API configuration, and live semantic inference latency.
-        </p>
-      </div>
-      <div style="font-size:2.4rem;">📡</div>
-    </div>
+    <span class="hero-badge">DIAGNOSTICS &amp; COMPONENT HEALTH</span>
+    <h2 style="margin:8px 0 4px 0;">System Status</h2>
+    <p style="color:#4a4458; margin:0; font-size:0.93rem;">
+      Real-time availability of MoSSGA's NLP pipeline, semantic model, skill graph, ML scorer, and environment settings.
+    </p>
   </div>
   """, unsafe_allow_html=True)
 
+  r = check_system_readiness()
   c1, c2, c3, c4 = st.columns(4)
-  c1.metric("SBERT Encoder", "Ready (384d)", "MiniLM-L6-v2")
-  c2.metric("Gap Regressor", "Active", "XGBoost + Heuristic")
-  c3.metric("spaCy Core", "Loaded", "en_core_web_sm")
-  c4.metric("Deployment", "Cloud Ready", f"Port {os.environ.get('PORT', '8501')}")
+  c1.metric("spaCy NLP Core", "Loaded" if r["spacy_ready"] else "Unavailable", "en_core_web_sm")
+  c2.metric("Skill Connections Graph", "Loaded" if r["graph_ready"] else "Empty", f"{r['graph_nodes']} nodes / {r['graph_edges']} edges")
+  c3.metric("ML Gap Regressor", "Ready" if r["ml_ready"] else "Unavailable", "XGBoost Regressor")
+  c4.metric("SBERT Encoder", "Cached" if r["sbert_cached"] else "Loads on Run", "all-MiniLM-L6-v2 (384d)")
 
   st.markdown("<br>", unsafe_allow_html=True)
   with st.container(border=True):
-    st.markdown("### Live Transformer Inference Test")
-    if st.button("⚡ Run Live Semantic Latency Benchmark", type="primary"):
+    st.markdown("### Run Live Semantic Inference Check")
+    st.caption("Tests loading and running Sentence-BERT similarity on a sample skill phrase pair.")
+    if st.button("Run Live Semantic Check", type="primary"):
       t0 = time.time()
       test_score = calculate_sbert_similarity(
         ["Python developer machine learning"],
         "Python software engineer machine learning",
       )[0]
       elapsed = (time.time() - t0) * 1000
-      st.success(f"✓ Inference completed in {elapsed:.1f} ms — Semantic Cosine Score: {test_score:.4f}")
+      if test_score > 0:
+        st.success(f"Semantic check completed in {elapsed:.1f} ms — Cosine score: {test_score:.4f}")
+      else:
+        st.warning(f"SBERT model could not be loaded (completed in {elapsed:.1f} ms). Exact & alias matching remain active as fallback.")
 
   st.markdown("<br>", unsafe_allow_html=True)
   st.markdown("### Runtime Environment")
   gh_token = os.environ.get("GITHUB_TOKEN")
   env_df = pd.DataFrame([
-    {"Variable": "PORT", "Status": os.environ.get("PORT", "8501 (Default)"), "Role": "Web server listening port"},
-    {"Variable": "GITHUB_TOKEN", "Status": "Configured (5,000 req/hr)" if gh_token else "Not Set (60 req/hr unauthenticated)", "Role": "GitHub REST API quota"},
-    {"Variable": "HF_HUB_DISABLE_SYMLINKS_WARNING", "Status": os.environ.get("HF_HUB_DISABLE_SYMLINKS_WARNING", "1 (Enabled)"), "Role": "HuggingFace cache setting"},
+    {"Setting": "PORT", "Observed Value": os.environ.get("PORT", "8501 (Default)"), "Purpose": "Server listening port"},
+    {"Setting": "GITHUB_TOKEN", "Observed Value": "Configured" if gh_token else "Not Set (public 60 req/hr limit)", "Purpose": "GitHub REST API rate-limit header"},
+    {"Setting": "HF_HUB_DISABLE_SYMLINKS_WARNING", "Observed Value": os.environ.get("HF_HUB_DISABLE_SYMLINKS_WARNING", "1 (Enabled)"), "Purpose": "Suppresses symlink warnings on Windows"},
   ])
   st.dataframe(env_df, use_container_width=True, hide_index=True)
 
@@ -1234,101 +1465,128 @@ def render_system_health_view():
 # Navigation Dispatcher
 # ---------------------------------------------------------------------------
 
-if active_page == "Skill Graph":
-  render_skill_graph_view()
+if active_page == "Skill Map":
+  render_skill_map_view()
   st.stop()
-elif active_page == "Architecture":
-  render_architecture_view()
+elif active_page == "How It Works":
+  render_how_it_works_view()
   st.stop()
-elif active_page == "System Health":
-  render_system_health_view()
+elif active_page == "System Status":
+  render_system_status_view()
   st.stop()
 
 
 # ---------------------------------------------------------------------------
-# VIEW 1: Resume Analyzer Dashboard
+# VIEW 1: Skill Analyzer (Homepage & Results)
 # ---------------------------------------------------------------------------
 
-st.markdown("""
-<div class="page-header-row">
-  <div>
-    <h1 class="page-h1">Resume &amp; Skill Gap Analyzer</h1>
-    <p class="page-sub">Upload your resume, link GitHub for code verification, and match against any target job description.</p>
+st.markdown(f"""
+<div class="hero-compact">
+  <span class="hero-badge">{TAGLINE.upper()}</span>
+  <h1 class="hero-h1">Know Your Skills. Bridge the Gap.</h1>
+  <p class="hero-desc">
+    Analyze your resume and GitHub projects, discover how well you match your desired job, and identify the skills you need to improve.
+  </p>
+  <div class="research-note">
+    <span><b>Research Project:</b> {RESEARCH_PROJECT_TITLE}</span>
+    <span>·</span>
+    <span>Uses Sentence-BERT embeddings, spaCy NLP, Cross-Modal Fusion, Skill Connections graph, and XGBoost scoring.</span>
   </div>
-</div>
-<div class="status-bar">
-  <div class="status-pill"><span class="status-dot"></span>ATS Section Parser</div>
-  <div class="status-pill"><span class="status-dot"></span>SBERT Semantic Matcher</div>
-  <div class="status-pill"><span class="status-dot"></span>GitHub Code Verifier</div>
-  <div class="status-pill"><span class="status-dot"></span>Knowledge Graph Engine</div>
-  <div class="status-pill"><span class="status-dot"></span>Learning Roadmap Builder</div>
 </div>
 """, unsafe_allow_html=True)
 
-# ── Structured 2-Column Resume Intake Studio ──────────────────────────────
-in_left, in_right = st.columns([1.0, 1.1], gap="large")
+# ── Structured 2-Column Input Workspace ───────────────────────────────────
+st.caption("Provide at least one input below. For the most complete report, upload your resume and paste a job description.")
+
+in_left, in_right = st.columns([1.0, 1.08], gap="large")
 
 with in_left:
   with st.container(border=True):
-    st.markdown('<div class="input-section-title">1 · Candidate Resume &amp; Code Profile</div>', unsafe_allow_html=True)
+    st.markdown('<div class="input-section-title">1 · Upload Your Resume <span class="req-tag">Optional · Recommended</span></div>', unsafe_allow_html=True)
     uploaded_files = st.file_uploader(
-      "Upload Resume (PDF or DOCX)",
+      "Upload Your Resume (PDF or DOCX)",
       type=["pdf", "docx"],
       accept_multiple_files=True,
+      help="Upload one or more text-based PDF or DOCX resumes to extract skills, education, experience, and projects.",
     )
     if uploaded_files:
       file_pills = "".join(
-        f'<div class="check-row"><span>📄 <b>{html.escape(f.name)}</b></span>'
-        f'<span class="kpi-pill pill-green">{max(1, round(f.size / 1024))} KB Ready</span></div>'
+        f'<div class="check-row"><span><b>{html.escape(f.name)}</b></span>'
+        f'<span class="kpi-pill pill-green">{max(1, round(f.size / 1024))} KB</span></div>'
         for f in uploaded_files
       )
       st.markdown(file_pills, unsafe_allow_html=True)
 
+    st.markdown('<div class="input-section-title" style="margin-top:0.75rem;">2 · Your GitHub Profile <span class="req-tag">Optional</span></div>', unsafe_allow_html=True)
     github_input = st.text_input(
-      "GitHub Username or URL (Optional)",
+      "Your GitHub Profile",
       value=st.session_state.github_input_val,
       placeholder="e.g. suryanshagrawal21 or https://github.com/username",
+      help="Public repositories are scanned for programming languages, topics, and project complexity.",
     )
+
+    st.markdown('<div class="input-section-title" style="margin-top:0.75rem;">Additional Skills <span class="req-tag">Optional</span></div>', unsafe_allow_html=True)
     manual_skills = st.text_input(
-      "Additional / Manual Skills (Comma-Separated)",
+      "List Additional Skills (Comma-Separated)",
       value=st.session_state.manual_skills_val,
-      placeholder="Python, SQL, Docker, React, PyTorch…",
+      placeholder="e.g. Python, SQL, Docker, React, PyTorch",
+      help="Helpful if you want to test skills not currently written on your resume.",
     )
 
 with in_right:
   with st.container(border=True):
-    st.markdown('<div class="input-section-title">2 · Target Role &amp; Job Description</div>', unsafe_allow_html=True)
+    st.markdown('<div class="input-section-title">3 · Desired Job Role <span class="req-tag">Optional</span></div>', unsafe_allow_html=True)
+    selected_role_opt = st.selectbox(
+      "Search or Select Desired Job Role",
+      options=ROLE_OPTIONS,
+      index=ROLE_OPTIONS.index(st.session_state.role_select_val) if st.session_state.role_select_val in ROLE_OPTIONS else 0,
+      help="Start typing to search standard benchmark roles, or choose 'Custom Role' to enter any job title.",
+    )
+    st.session_state.role_select_val = selected_role_opt
+
+    default_custom = st.session_state.target_role_val
+    if selected_role_opt not in ("(Optional — Search or Select Role)", "Custom Role"):
+      if not default_custom or default_custom.lower() in ROLE_SKILL_DB:
+        default_custom = selected_role_opt
+
     target_role = st.text_input(
-      "Target Job Role",
-      value=st.session_state.target_role_val,
+      "Role Title (Refine or Enter Custom Title)",
+      value=default_custom,
       placeholder="e.g. Machine Learning Engineer, Full Stack Developer",
+      help="Used to benchmark missing role foundations and generate your learning roadmap.",
     )
+
+    st.markdown('<div class="input-section-title" style="margin-top:0.75rem;">4 · Paste Job Description <span class="req-tag">Optional · Needed for Job Match Score</span></div>', unsafe_allow_html=True)
     jd_input = st.text_area(
-      "Paste Job Description (JD)",
+      "Paste Job Description",
       value=st.session_state.jd_input_val,
-      height=182,
-      placeholder="Paste the job requirements and responsibilities here to compute semantic match score, missing skills, and tailored upskilling roadmap…",
+      height=188,
+      placeholder="Paste the job requirements, preferred tools, and responsibilities here to compute your Job Match Score and Missing Skills...",
     )
 
-# ── Action Bar ────────────────────────────────────────────────────────────
-act_c1, act_c2, act_c3 = st.columns([2.2, 1.3, 0.8], gap="small")
-with act_c1:
-  use_sbert = st.checkbox(
-    "Enable Deep Semantic Matching (SBERT 384d embeddings + synonym resolution)",
-    value=True,
-  )
-with act_c2:
-  run_btn = st.button("🔍 Analyze Resume & Skill Gap", use_container_width=True, type="primary")
-with act_c3:
-  clear_btn = st.button("↺ Reset", use_container_width=True, type="secondary")
+# Sync editable text state
+st.session_state.github_input_val = github_input
+st.session_state.manual_skills_val = manual_skills
+st.session_state.target_role_val = target_role
+st.session_state.jd_input_val = jd_input
 
-if clear_btn:
-  load_demo_profile("", "", "", "")
-  st.rerun()
+# Action Buttons
+act_c1, act_c2 = st.columns([3.2, 1.0], gap="small")
+with act_c1:
+  run_btn = st.button("Analyze My Skills", use_container_width=True, type="primary")
+with act_c2:
+  st.button("Clear Inputs", use_container_width=True, type="secondary", on_click=_clear_inputs)
+
+st.markdown("""
+<div class="privacy-box">
+  <b>Privacy &amp; Data Handling:</b> Uploaded PDF/DOCX resumes are temporarily processed solely to extract text and immediately deleted after extraction.
+  Inputs and results stay only inside your active session and are not saved to any database. Public GitHub data is requested only when you enter a GitHub username.
+</div>
+""", unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
-# Run Pipeline & Persist Results
+# Execute Analysis Pipeline (Unchanged Backend Logic & Exact Scoring)
 # ---------------------------------------------------------------------------
 
 if run_btn:
@@ -1338,176 +1596,159 @@ if run_btn:
   has_github = bool(github_input.strip())
 
   if not has_resumes and not has_role_skills and not has_jd and not has_github:
-    st.markdown("""
-    <div class="glass-card" style="border-left:4px solid #dc2626;">
-      <span class="mode-badge mode-guidance">INPUT NEEDED</span>
-      <h3 style="margin:10px 0 6px 0;">Add at least one input to run analysis</h3>
-      <p style="margin:0 0 8px 0;">Provide any combination of the following (or pick a <b>Sample Candidate Profile</b> from the left sidebar):</p>
-      <ul style="margin:0; padding-left:1.2rem;">
-        <li><b>Resume (PDF/DOCX)</b> — Extracts skills, education, experience &amp; projects</li>
-        <li><b>GitHub Profile</b> — Verifies practical coding languages &amp; repo complexity</li>
-        <li><b>Target Role + Skills</b> — Benchmarks your profile against industry standards</li>
-        <li><b>Job Description</b> — Computes ATS + semantic match and missing skill priorities</li>
-      </ul>
-    </div>
-    """, unsafe_allow_html=True)
+    st.warning("Please provide at least one input (a resume, GitHub profile, job role/skills, or a job description), or pick a profile under **Try a Demo** in the sidebar.")
     st.stop()
 
-  progress_bar = st.progress(0, text="Initializing MoSSGA resume engines...")
+  progress_bar = st.progress(5, text="Starting skill analysis...")
+  try:
+    all_resume_skills = []
+    resume_text_first = ""
+    empty_files = []
 
-  all_resume_skills = []
-  resume_text_first = ""
-  resume_files_meta = []
+    if has_resumes:
+      progress_bar.progress(20, text="Reading uploaded resume files...")
+      for i, file in enumerate(uploaded_files):
+        progress_bar.progress(
+          20 + int(20 * (i / max(1, len(uploaded_files)))),
+          text=f"Extracting text from {file.name}...",
+        )
+        file_ext = file.name.rsplit(".", 1)[-1]
+        with tempfile.NamedTemporaryFile(delete=False, suffix=f".{file_ext}") as tmp:
+          tmp.write(file.getvalue())
+          tmp_path = tmp.name
 
-  if has_resumes:
-    progress_bar.progress(20, text="Parsing uploaded resume documents...")
-    for i, file in enumerate(uploaded_files):
-      progress_bar.progress(
-        20 + int(25 * (i / max(1, len(uploaded_files)))),
-        text=f"Extracting text from {file.name}...",
+        try:
+          text = extract_text(tmp_path)
+        finally:
+          if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+        if not text or not text.strip():
+          empty_files.append(file.name)
+        elif not resume_text_first:
+          resume_text_first = text
+
+        if text:
+          all_resume_skills.extend(extract_skills(text))
+
+      all_resume_skills = list(set(all_resume_skills))
+
+    if empty_files:
+      st.warning(
+        f"No selectable text was found in: {', '.join(empty_files)}. "
+        "If the file is a scanned image PDF, please upload a text-based PDF/DOCX or enter your skills manually."
       )
-      file_ext = file.name.rsplit(".", 1)[-1]
-      with tempfile.NamedTemporaryFile(delete=False, suffix=f".{file_ext}") as tmp:
-        tmp.write(file.getvalue())
-        tmp_path = tmp.name
 
-      text = extract_text(tmp_path)
-      os.remove(tmp_path)
+    if has_github:
+      progress_bar.progress(45, text="Analyzing your GitHub repositories and languages...")
+    else:
+      progress_bar.progress(45, text="Preparing skill profile for semantic matching...")
 
-      resume_files_meta.append({
-        "name": file.name,
-        "chars": len(text or ""),
-        "words": len((text or "").split()),
-      })
+    mossga_report = run_mossga_pipeline(
+      resume_text=resume_text_first,
+      github_input=github_input.strip() if has_github else "",
+      jd_text=jd_input.strip() if has_jd else "",
+      target_role=target_role.strip() or "General",
+    )
 
-      if text and not resume_text_first:
-        resume_text_first = text
+    progress_bar.progress(72, text="Matching skills semantically and checking Skill Connections...")
 
-      if text:
-        all_resume_skills.extend(extract_skills(text))
+    parsed_skills = [s.strip() for s in manual_skills.split(",") if s.strip()] if manual_skills else []
+    if mossga_report and mossga_report.get("github_analysis"):
+      gh_skills = mossga_report["github_analysis"].get("skills", [])
+      parsed_skills = list(set(parsed_skills + gh_skills))
+    if all_resume_skills:
+      parsed_skills = list(set(parsed_skills + all_resume_skills))
 
-    all_resume_skills = list(set(all_resume_skills))
+    progress_bar.progress(88, text="Building learning roadmap and summary report...")
 
-  progress_bar.progress(52, text="Running semantic matching, GitHub verification & hybrid scoring...")
+    level = estimate_level(parsed_skills)
+    missing_skills, roadmap = generate_skill_gap_and_roadmap(parsed_skills, target_role.strip() or "General")
+    job_recs = generate_job_recommendations(parsed_skills, target_role.strip() or "General") if not has_jd else []
 
-  # When user tests with manual skills or demo preset without a PDF upload,
-  # feed manual skills into pipeline so full semantic matching & hybrid scoring execute.
-  pipeline_resume_text = resume_text_first
-  if not pipeline_resume_text and manual_skills.strip():
-    pipeline_resume_text = f"Technical Skills: {manual_skills.strip()}"
+    tfidf_score = None
+    sbert_score = None
+    if has_resumes and has_jd and resume_text_first:
+      cleaned = preprocess_text(clean_text(resume_text_first))
+      jd_proc = preprocess_text(clean_text(jd_input))
+      tfidf_score = float(calculate_similarity([cleaned], jd_proc)[0])
+      sbert_score = float(calculate_sbert_similarity([cleaned], jd_proc)[0]) if use_sbert else 0.0
 
-  mossga_report = run_mossga_pipeline(
-    resume_text=pipeline_resume_text,
-    github_input=github_input.strip() if has_github else "",
-    jd_text=jd_input.strip() if has_jd else "",
-    target_role=target_role.strip() or "General",
-  )
+    if has_resumes:
+      mode_label = "Full Resume Analysis"
+      badge_class = "mode-full"
+    elif has_github:
+      mode_label = "GitHub Profile Analysis"
+      badge_class = "mode-partial"
+    else:
+      mode_label = "Target Role & Skills Profile"
+      badge_class = "mode-partial"
 
-  parsed_skills = [s.strip() for s in manual_skills.split(",") if s.strip()] if manual_skills else []
-  if mossga_report and mossga_report.get("github_analysis"):
-    gh_skills = mossga_report["github_analysis"].get("skills", [])
-    parsed_skills = list(set(parsed_skills + gh_skills))
-  if all_resume_skills:
-    parsed_skills = list(set(parsed_skills + all_resume_skills))
-  if not parsed_skills and mossga_report and mossga_report.get("fusion_result"):
-    parsed_skills = list(set(mossga_report["fusion_result"].get("fused_skills", [])))
+    st.session_state.analysis_payload = {
+      "mode_label": mode_label,
+      "badge_class": badge_class,
+      "has_resumes": has_resumes,
+      "has_jd": has_jd,
+      "has_github": has_github,
+      "target_role": target_role.strip() or "General",
+      "parsed_skills": sorted(parsed_skills),
+      "level": level,
+      "missing_skills": missing_skills,
+      "roadmap": roadmap,
+      "job_recs": job_recs,
+      "tfidf_score": tfidf_score,
+      "sbert_score": sbert_score,
+      "use_sbert": use_sbert,
+      "semantic_threshold": semantic_threshold,
+      "resume_weight": resume_weight,
+      "github_weight": github_weight,
+      "mossga_report": mossga_report,
+    }
 
-  progress_bar.progress(82, text="Building skill gap roadmap and dashboard insights...")
-
-  level = estimate_level(parsed_skills)
-  missing_skills, roadmap = generate_skill_gap_and_roadmap(parsed_skills, target_role.strip() or "General")
-  job_recs = generate_job_recommendations(parsed_skills, target_role.strip() or "General") if not has_jd else []
-
-  tfidf_score = None
-  sbert_score = None
-  if has_resumes and has_jd and resume_text_first:
-    cleaned = preprocess_text(clean_text(resume_text_first))
-    jd_proc = preprocess_text(clean_text(jd_input))
-    tfidf_score = float(calculate_similarity([cleaned], jd_proc)[0])
-    sbert_score = float(calculate_sbert_similarity([cleaned], jd_proc)[0]) if use_sbert else 0.0
-
-  if has_resumes and has_jd:
-    mode_label = "Full Resume + JD Analysis"
-    badge_class = "mode-full"
-  elif has_resumes or has_github:
-    mode_label = "Resume & Profile Audit" if has_resumes else "GitHub Profile Mode"
-    badge_class = "mode-partial"
-  else:
-    mode_label = "Target Profile Mode"
-    badge_class = "mode-partial"
-
-  st.session_state.analysis_payload = {
-    "mode_label": mode_label,
-    "badge_class": badge_class,
-    "has_resumes": has_resumes,
-    "has_jd": has_jd,
-    "has_github": has_github,
-    "target_role": target_role.strip() or "General",
-    "resume_files_meta": resume_files_meta,
-    "parsed_skills": sorted(parsed_skills),
-    "level": level,
-    "missing_skills": missing_skills,
-    "roadmap": roadmap,
-    "job_recs": job_recs,
-    "tfidf_score": tfidf_score,
-    "sbert_score": sbert_score,
-    "use_sbert": use_sbert,
-    "semantic_threshold": semantic_threshold,
-    "resume_weight": resume_weight,
-    "mossga_report": mossga_report,
-  }
-
-  progress_bar.progress(100, text="Analysis complete!")
-  progress_bar.empty()
+    progress_bar.progress(100, text="Analysis complete!")
+    progress_bar.empty()
+  except Exception as exc:
+    progress_bar.empty()
+    st.error(f"An error occurred while running the analysis: {exc}")
+    st.stop()
 
 
 # ---------------------------------------------------------------------------
-# Render Results Dashboard OR Helpful First-Time Overview
+# Render Analysis Results (Simplified Terminology + Accurate Methodology)
 # ---------------------------------------------------------------------------
 
 payload = st.session_state.analysis_payload
 
 if not payload:
-  st.markdown("""
-  <div class="empty-state">
-    <span class="empty-state-icon">📄</span>
-    <h3 style="margin:0 0 6px 0;">Ready to Analyze Your Resume</h3>
-    <p class="empty-state-text" style="margin:0 auto; max-width:620px;">
-      Upload a PDF or DOCX resume above, optionally enter your GitHub username, paste a target job description,
-      and click <b>Analyze Resume &amp; Skill Gap</b> — or pick a <b>Sample Candidate Profile</b> in the sidebar to preview instantly.
-    </p>
-  </div>
-  """, unsafe_allow_html=True)
-
   p1, p2, p3 = st.columns(3, gap="medium")
   with p1:
     st.markdown("""
     <div class="kpi-card">
-      <div class="kpi-top"><span class="kpi-label">01 · Resume Health</span><span class="kpi-icon">📋</span></div>
-      <div style="font-weight:700; color:#1a1523; margin-bottom:4px;">ATS Section &amp; Skill Extraction</div>
-      <div style="font-size:0.84rem; color:#6b6578;">Automatically audits Education, Experience, Projects, and normalized technical skills.</div>
+      <div class="kpi-label">1 · Skills Found in Resume</div>
+      <div style="font-weight:700; color:#1a1523; margin:6px 0 4px 0;">Resume Section &amp; Skill Extraction</div>
+      <div style="font-size:0.84rem; color:#4a4458;">Identifies skills, education, experience, and projects from PDF or DOCX resumes.</div>
     </div>
     """, unsafe_allow_html=True)
   with p2:
     st.markdown("""
     <div class="kpi-card">
-      <div class="kpi-top"><span class="kpi-label">02 · Semantic Matching</span><span class="kpi-icon">🎯</span></div>
-      <div style="font-weight:700; color:#1a1523; margin-bottom:4px;">Beyond Exact Keywords</div>
-      <div style="font-size:0.84rem; color:#6b6578;">Uses 384d Sentence-BERT embeddings + Knowledge Graph to catch synonyms and missing prerequisites.</div>
+      <div class="kpi-label">2 · Job Match Score</div>
+      <div style="font-weight:700; color:#1a1523; margin:6px 0 4px 0;">Meaning-Based Skill Match</div>
+      <div style="font-size:0.84rem; color:#4a4458;">Matches related skill names (like ML and Machine Learning) and highlights Missing Skills.</div>
     </div>
     """, unsafe_allow_html=True)
   with p3:
     st.markdown("""
     <div class="kpi-card">
-      <div class="kpi-top"><span class="kpi-label">03 · Code Verification</span><span class="kpi-icon">🐙</span></div>
-      <div style="font-weight:700; color:#1a1523; margin-bottom:4px;">Cross-Modal GitHub Proof</div>
-      <div style="font-size:0.84rem; color:#6b6578;">Triangulates resume claims with public repositories, languages, and project complexity.</div>
+      <div class="kpi-label">3 · What to Learn Next</div>
+      <div style="font-weight:700; color:#1a1523; margin:6px 0 4px 0;">Prioritized Learning Plan</div>
+      <div style="font-size:0.84rem; color:#4a4458;">Suggests prerequisite skills, courses, and a step-by-step learning roadmap.</div>
     </div>
     """, unsafe_allow_html=True)
   st.stop()
 
 
-# ── Extract Persisted Payload ─────────────────────────────────────────────
+# ── Extract Persisted Results ─────────────────────────────────────────────
 mossga_report = payload["mossga_report"] or {}
 parsed_skills = payload["parsed_skills"]
 level = payload["level"]
@@ -1525,84 +1766,114 @@ fusion_data = mossga_report.get("fusion_result") or {}
 fusion_stats = fusion_data.get("fusion_stats") or {}
 resume_analysis = mossga_report.get("resume_analysis") or {}
 
-mossga_score = float(mossga_report.get("mossga_score", 0) or 0)
-match_pct = float(sem_match.get("match_percentage", 0) or 0)
+overall_match_score = float(mossga_report.get("mossga_score", 0) or 0)
+job_match_score = float(sem_match.get("match_percentage", 0) or 0)
 matched_list = sem_match.get("matched_skills", []) or []
+exact_strengths = [m for m in matched_list if m.get("match_type") == "exact"]
+partial_improve = [m for m in matched_list if m.get("match_type") != "exact"]
 missing_detailed = gap_data.get("missing_with_severity", []) or []
 validated_cnt = int(fusion_stats.get("validated_count", 0) or 0)
 
-# Resume completeness calculation
-sections_present = 0
 has_edu = bool(resume_analysis.get("education"))
 has_exp = bool(resume_analysis.get("experience"))
 has_proj = bool(resume_analysis.get("projects"))
 has_sk = bool(parsed_skills)
-if has_resumes:
-  sections_present = sum([has_edu, has_exp, has_proj, has_sk])
-  completeness_pct = int(round((sections_present / 4) * 100))
-else:
-  sections_present = 1 if has_sk else 0
-  completeness_pct = 100 if has_sk else 0
+sections_present = sum([has_edu, has_exp, has_proj, has_sk]) if has_resumes else (1 if has_sk else 0)
+completeness_pct = int(round((sections_present / 4) * 100)) if has_resumes else (100 if has_sk else 0)
 
-tier_text, tier_pill = score_tier_badge(mossga_score if has_jd else completeness_pct)
+tier_text, tier_pill = score_tier_badge(overall_match_score if sem_match else completeness_pct)
 
-# ── Report Header + Export JSON ───────────────────────────────────────────
-rh1, rh2 = st.columns([3.2, 1.0])
+# ── Report Bar + Optional Downloadable PDF & JSON Reports ─────────────────
+rh1, rh2, rh3 = st.columns([2.6, 1.0, 1.0], gap="small")
 with rh1:
   st.markdown(f"""
-  <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0.6rem 0 0.8rem 0;">
+  <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0.4rem 0;">
     <span class="mode-badge {payload['badge_class']}">{html.escape(payload['mode_label'].upper())}</span>
-    <span style="font-size:0.9rem; color:#1a1523; font-weight:700;">Target: {html.escape(target_role_disp)}</span>
-    <span style="font-size:0.84rem; color:#6b6578;">· Candidate Level: <b style="color:#6a4878;">{html.escape(level)}</b></span>
+    <span style="font-size:0.9rem; color:#1a1523; font-weight:700;">Role: {html.escape(target_role_disp)}</span>
+    <span style="font-size:0.84rem; color:#4a4458;">· Estimated Level: <b style="color:#5e3d70;">{html.escape(level)}</b></span>
   </div>
   """, unsafe_allow_html=True)
+
 with rh2:
+  pdf_lines = [
+    "MoSSGA Pro - Skill Gap Analysis Report",
+    f"Research System: {RESEARCH_PROJECT_TITLE}",
+    "-" * 64,
+    f"Desired Job Role: {target_role_disp}",
+    f"Estimated Level: {level}",
+    f"Overall Match Score (Hybrid): {overall_match_score:.1f} / 100",
+    f"Job Match Score (Skill Match): {job_match_score:.1f}%",
+    f"Skills Detected ({len(parsed_skills)}): {', '.join(parsed_skills) or 'None'}",
+    f"Your Strengths ({len(exact_strengths)}): {', '.join(m['jd_skill'] for m in exact_strengths) or 'None'}",
+    f"Skills to Improve ({len(partial_improve)}): {', '.join(m['jd_skill'] for m in partial_improve) or 'None'}",
+    f"Missing Skills ({len(missing_skills)}): {', '.join(missing_skills) or 'None'}",
+    "-" * 64,
+    "Note: Match scores reflect text/repository alignment with the provided job",
+    "description and are not a hiring probability. Undetected skills do not",
+    "prove a candidate lacks those skills.",
+  ]
+  st.download_button(
+    "Download PDF Report",
+    data=build_pdf_report_bytes(pdf_lines),
+    file_name=f"mossga_report_{target_role_disp.lower().replace(' ', '_')}.pdf",
+    mime="application/pdf",
+    use_container_width=True,
+  )
+
+with rh3:
   export_obj = {
+    "research_project": RESEARCH_PROJECT_TITLE,
     "target_role": target_role_disp,
     "estimated_level": level,
+    "overall_match_score": overall_match_score,
+    "job_match_score": job_match_score,
     "detected_skills": parsed_skills,
-    "missing_skills_role_db": missing_skills,
-    "mossga_score": mossga_score,
-    "semantic_match_percentage": match_pct,
+    "missing_skills_role_benchmark": missing_skills,
     "hybrid_scoring": hybrid,
     "gap_analysis": gap_data,
   }
   st.download_button(
-    "📥 Export Report (JSON)",
+    "Download JSON",
     data=json.dumps(export_obj, indent=2),
-    file_name=f"mossga_resume_report_{target_role_disp.lower().replace(' ', '_')}.json",
+    file_name=f"mossga_report_{target_role_disp.lower().replace(' ', '_')}.json",
     mime="application/json",
     use_container_width=True,
   )
 
-# ── Top 4 Matchire KPI Cards ──────────────────────────────────────────────
+st.markdown("""
+<div class="disclaimer-box">
+  <b>How to Read Your Results:</b> The <b>Overall Match Score</b> and <b>Job Match Score</b> reflect how well your uploaded resume and GitHub text match the job text — they are <b>not</b> a hiring probability. Skills not listed here may simply be phrased differently or omitted from your text, and do not prove you lack them.
+</div>
+""", unsafe_allow_html=True)
+
+# ── Top 4 KPI Cards ───────────────────────────────────────────────────────
 k1, k2, k3, k4 = st.columns(4, gap="medium")
 
 with k1:
-  display_score = f"{mossga_score:.1f}" if has_jd else f"{completeness_pct}"
-  score_label = "Resume ATS Score" if has_jd else "Profile Readiness"
+  display_score = f"{overall_match_score:.1f}" if sem_match else f"{completeness_pct}"
+  score_title = "Overall Match Score" if sem_match else "Profile Readiness"
   st.markdown(f"""
   <div class="kpi-card">
-    <div class="kpi-top"><span class="kpi-label">{score_label}</span><span class="kpi-icon">🎯</span></div>
+    <div class="kpi-top"><span class="kpi-label">{score_title}</span></div>
     <div class="kpi-main">
       <div><span class="kpi-val">{display_score}</span><span class="kpi-unit">/100</span></div>
       <span class="kpi-pill {tier_pill}">{tier_text}</span>
     </div>
-    <div class="kpi-foot">{"Calibrated semantic + graph + ML score" if has_jd else "Add a JD to unlock full ATS match"}</div>
+    <div class="kpi-foot">{"Combines Skill Match, Skill Connections & ML" if sem_match else "Paste a Job Description to calculate"}</div>
   </div>
   """, unsafe_allow_html=True)
 
 with k2:
   jd_total = len(matched_list) + len(missing_detailed)
-  match_pill = "pill-green" if match_pct >= 70 else ("pill-amber" if match_pct >= 45 else "pill-red")
+  match_pill = "pill-green" if job_match_score >= 70 else ("pill-amber" if job_match_score >= 45 else "pill-red")
   st.markdown(f"""
   <div class="kpi-card">
-    <div class="kpi-top"><span class="kpi-label">JD Skill Alignment</span><span class="kpi-icon">✨</span></div>
+    <div class="kpi-top"><span class="kpi-label">Job Match Score</span></div>
     <div class="kpi-main">
-      <div><span class="kpi-val">{match_pct:.0f}%</span></div>
-      <span class="kpi-pill {match_pill}">{len(matched_list)}/{jd_total if jd_total else 0} matched</span>
+      <div><span class="kpi-val">{job_match_score:.0f}%</span></div>
+      <span class="kpi-pill {match_pill}">{len(matched_list)}/{jd_total if jd_total else 0} skills</span>
     </div>
-    <div class="kpi-foot">{"Weighted Sentence-BERT skill similarity" if has_jd else "Paste a Job Description to score"}</div>
+    <div class="kpi-foot">{"Skill Match rate against job requirements" if sem_match else "Requires a pasted Job Description"}</div>
   </div>
   """, unsafe_allow_html=True)
 
@@ -1610,44 +1881,44 @@ with k3:
   sec_pill = "pill-green" if sections_present >= 3 else ("pill-amber" if sections_present >= 2 else "pill-plum")
   st.markdown(f"""
   <div class="kpi-card">
-    <div class="kpi-top"><span class="kpi-label">Resume Sections</span><span class="kpi-icon">📄</span></div>
+    <div class="kpi-top"><span class="kpi-label">Skills Found in Resume</span></div>
     <div class="kpi-main">
-      <div><span class="kpi-val">{completeness_pct}%</span></div>
-      <span class="kpi-pill {sec_pill}">{sections_present}/4 found</span>
+      <div><span class="kpi-val">{resume_analysis.get('skill_count', 0) if has_resumes else 0}</span></div>
+      <span class="kpi-pill {sec_pill}">{sections_present}/4 sections</span>
     </div>
-    <div class="kpi-foot">{"Education · Experience · Projects · Skills" if has_resumes else "Upload PDF/DOCX for section audit"}</div>
+    <div class="kpi-foot">{"Education, Experience, Projects & Skills" if has_resumes else "Upload a resume to scan sections"}</div>
   </div>
   """, unsafe_allow_html=True)
 
 with k4:
+  gh_cnt = fusion_stats.get("github_skill_count", 0)
   st.markdown(f"""
   <div class="kpi-card">
-    <div class="kpi-top"><span class="kpi-label">Skill Inventory</span><span class="kpi-icon">🛠️</span></div>
+    <div class="kpi-top"><span class="kpi-label">Skills Found in GitHub</span></div>
     <div class="kpi-main">
-      <div><span class="kpi-val">{len(parsed_skills)}</span><span class="kpi-unit">skills</span></div>
-      <span class="kpi-pill pill-plum">{validated_cnt} verified</span>
+      <div><span class="kpi-val">{gh_cnt}</span></div>
+      <span class="kpi-pill pill-plum">{validated_cnt} verified in both</span>
     </div>
-    <div class="kpi-foot">{len(missing_skills)} target role gaps identified</div>
+    <div class="kpi-foot">{len(parsed_skills)} total skills across inputs</div>
   </div>
   """, unsafe_allow_html=True)
 
 st.markdown("<br>", unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
-# Visualization Tabs
+# Visualization Tabs (Simplified Terminology)
 # ---------------------------------------------------------------------------
 
 tab1, tab2, tab3, tab4, tab5 = st.tabs([
-  "📋 Resume Overview",
-  "🎯 Skill Gap & JD Match",
-  "🐙 GitHub Proof",
-  "🧬 Cross-Modal Fusion",
-  "💡 Action Plan & Roadmap",
+  "Summary & Resume",
+  "Job Match & Missing Skills",
+  "Skills Found in GitHub",
+  "Resume vs GitHub",
+  "What to Learn Next",
 ])
 
-# --- TAB 1: Resume Overview ---
+# --- TAB 1: Summary & Resume ---
 with tab1:
-  # Matchire-style Resume Health + Alignment Split Row
   ov_left, ov_right = st.columns([1.15, 1.0], gap="large")
 
   with ov_left:
@@ -1655,103 +1926,92 @@ with tab1:
       st.markdown("""
       <div class="panel-header">
         <div>
-          <div class="panel-title">Resume Health &amp; Score Breakdown</div>
-          <div class="panel-sub">Semantic alignment, ontology coverage &amp; ML readiness</div>
+          <div class="panel-title">How Your Score Was Calculated</div>
+          <div class="panel-sub">Skill Match, Skill Connections &amp; gap severity balance</div>
         </div>
-        <span class="kpi-pill pill-plum">MoSSGA Engine</span>
+        <span class="kpi-pill pill-plum">Hybrid Formula</span>
       </div>
       """, unsafe_allow_html=True)
 
       g_col, b_col = st.columns([0.9, 1.25], gap="medium")
       with g_col:
-        gauge_score = mossga_score if has_jd else float(completeness_pct)
+        gauge_score = overall_match_score if sem_match else float(completeness_pct)
         st.plotly_chart(build_score_donut(gauge_score), use_container_width=True, config={"displayModeBar": False})
       with b_col:
-        sem_comp = float(hybrid.get("semantic_score", match_pct) or 0)
-        graph_comp = float(hybrid.get("graph_score", 0) or 0)
-        ml_comp = float(hybrid.get("ml_score", 0) or 0)
-        if not has_jd:
-          # Show profile readiness breakdown when JD isn't pasted yet
-          sem_comp = 100.0 if has_sk else 0.0
-          graph_comp = float(completeness_pct)
-          ml_comp = min(100.0, len(parsed_skills) * 8.0)
+        if sem_match:
           bars_html = (
-            health_bar_html("Skill Extraction Signal", sem_comp, "#735384")
-            + health_bar_html("Resume Section Completeness", graph_comp, "#2563eb")
-            + health_bar_html("Skill Breadth Index", ml_comp, "#059669")
+            health_bar_html("Skill Match (40% weight)", float(hybrid.get("semantic_score", job_match_score) or 0), "#735384")
+            + health_bar_html("Skill Connections (30% weight)", float(hybrid.get("graph_score", 0) or 0), "#2563eb")
+            + health_bar_html("ML Gap Component (30% weight)", float(hybrid.get("ml_score", 0) or 0), "#059669")
           )
         else:
           bars_html = (
-            health_bar_html("Semantic Compatibility", sem_comp, "#735384")
-            + health_bar_html("Knowledge Graph Coverage", graph_comp, "#2563eb")
-            + health_bar_html("ML Readiness Score", ml_comp, "#059669")
+            health_bar_html("Resume Section Coverage", float(completeness_pct), "#735384")
+            + health_bar_html("Skill Breadth Signal", min(100.0, len(parsed_skills) * 8.0), "#2563eb")
           )
-        st.markdown(f'<div style="padding-top:10px;">{bars_html}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div style="padding-top:8px;">{bars_html}</div>', unsafe_allow_html=True)
 
   with ov_right:
     with st.container(border=True):
       st.markdown("""
       <div class="panel-header">
         <div>
-          <div class="panel-title">ATS Resume Section Checklist</div>
-          <div class="panel-sub">Core sections &amp; critical role gaps</div>
+          <div class="panel-title">Resume Section Checklist</div>
+          <div class="panel-sub">Key sections extracted from your uploaded document</div>
         </div>
       </div>
       """, unsafe_allow_html=True)
 
       checklist_items = [
-        ("🎓 Education Section", has_edu if has_resumes else False, "Detected" if has_edu else ("Not found" if has_resumes else "Upload Resume")),
-        ("💼 Work / Internship Experience", has_exp if has_resumes else False, f"{len(resume_analysis.get('experience', []))} entries" if has_exp else ("Not found" if has_resumes else "Upload Resume")),
-        ("🚀 Projects Portfolio", has_proj if has_resumes else False, f"{len(resume_analysis.get('projects', []))} entries" if has_proj else ("Not found" if has_resumes else "Upload Resume")),
-        ("🛠️ Technical Skills", has_sk, f"{len(parsed_skills)} detected" if has_sk else "Missing"),
+        ("Education", has_edu if has_resumes else False, "Found" if has_edu else ("Not detected" if has_resumes else "Upload resume")),
+        ("Experience", has_exp if has_resumes else False, f"{len(resume_analysis.get('experience', []))} lines" if has_exp else ("Not detected" if has_resumes else "Upload resume")),
+        ("Projects", has_proj if has_resumes else False, f"{len(resume_analysis.get('projects', []))} lines" if has_proj else ("Not detected" if has_resumes else "Upload resume")),
+        ("Technical & Soft Skills", has_sk, f"{len(parsed_skills)} skills" if has_sk else "None found"),
       ]
       chk_html = ""
       for lbl, ok, status_txt in checklist_items:
         pill_cls = "pill-green" if ok else "pill-amber"
-        chk_html += f'<div class="check-row"><span style="color:#1a1523; font-weight:600;">{lbl}</span><span class="kpi-pill {pill_cls}">{html.escape(status_txt)}</span></div>'
+        chk_html += f'<div class="check-row"><span style="font-weight:600;">{lbl}</span><span class="kpi-pill {pill_cls}">{html.escape(status_txt)}</span></div>'
       st.markdown(chk_html, unsafe_allow_html=True)
 
       if missing_skills:
         top_missing = "".join(f'<span class="skill-badge-red">{html.escape(s)}</span>' for s in missing_skills[:6])
-        st.markdown(f'<div style="margin-top:8px;"><span style="font-size:0.78rem; font-weight:700; color:#b91c1c;">TOP MISSING ROLE SKILLS:</span><br>{top_missing}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div style="margin-top:8px;"><span style="font-size:0.78rem; font-weight:700; color:#991b1b;">MISSING ROLE SKILLS:</span><br>{top_missing}</div>', unsafe_allow_html=True)
 
-  # Extracted Resume Sections (if uploaded)
   if has_resumes and resume_analysis:
-    st.markdown("### 📄 Extracted Resume Breakdown")
+    st.markdown("### Extracted Resume Sections")
     sec1, sec2, sec3 = st.columns(3, gap="medium")
     with sec1:
       with st.container(border=True):
-        st.markdown("**🎓 Education**")
+        st.markdown("**Education**")
         for e in (resume_analysis.get("education") or ["No education lines detected"]):
-          st.markdown(f"<div style='color:#4a4458; font-size:0.86rem; padding:3px 0;'>• {html.escape(str(e))}</div>", unsafe_allow_html=True)
+          st.markdown(f"<div style='color:#4a4458; font-size:0.86rem; padding:2px 0;'>• {html.escape(str(e))}</div>", unsafe_allow_html=True)
     with sec2:
       with st.container(border=True):
-        st.markdown("**💼 Experience**")
+        st.markdown("**Experience**")
         for e in (resume_analysis.get("experience") or ["No experience lines detected"])[:5]:
-          st.markdown(f"<div style='color:#4a4458; font-size:0.86rem; padding:3px 0;'>• {html.escape(str(e))}</div>", unsafe_allow_html=True)
+          st.markdown(f"<div style='color:#4a4458; font-size:0.86rem; padding:2px 0;'>• {html.escape(str(e))}</div>", unsafe_allow_html=True)
     with sec3:
       with st.container(border=True):
-        st.markdown("**🚀 Projects**")
+        st.markdown("**Projects**")
         for p in (resume_analysis.get("projects") or ["No project lines detected"])[:5]:
-          st.markdown(f"<div style='color:#4a4458; font-size:0.86rem; padding:3px 0;'>• {html.escape(str(p))}</div>", unsafe_allow_html=True)
+          st.markdown(f"<div style='color:#4a4458; font-size:0.86rem; padding:2px 0;'>• {html.escape(str(p))}</div>", unsafe_allow_html=True)
 
-  # Skills Detected
-  st.markdown("### 🏷️ Detected Skills Inventory")
+  st.markdown("### All Detected Skills")
   if parsed_skills:
     badges = "".join(f'<span class="skill-badge">{html.escape(s)}</span>' for s in parsed_skills)
-    st.markdown(f'<div class="glass-card" style="padding:16px;">{badges}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="glass-card" style="padding:15px;">{badges}</div>', unsafe_allow_html=True)
   else:
-    st.markdown('<div class="empty-state"><span class="empty-state-icon">🔍</span><div class="empty-state-text">No skills detected. Upload a resume or enter skills manually.</div></div>', unsafe_allow_html=True)
+    st.info("No skills detected yet. Upload a text-based resume, enter your GitHub username, or type skills manually.")
 
-  # Document-level TF-IDF vs SBERT scores
   if payload["tfidf_score"] is not None:
-    st.markdown("### 📊 Full-Document Similarity Benchmark")
+    st.markdown("### Full-Text Comparison (Resume vs Job Description)")
     sc1, sc2 = st.columns(2)
-    sc1.metric("TF-IDF Keyword Cosine Similarity", f"{payload['tfidf_score']:.4f}")
-    sc2.metric("SBERT Deep Semantic Similarity", f"{payload['sbert_score']:.4f}")
+    sc1.metric("Keyword Overlap (TF-IDF)", f"{payload['tfidf_score']:.4f}")
+    sc2.metric("Meaning-Based Skill Match (SBERT)", f"{payload['sbert_score']:.4f}")
 
 
-# --- TAB 2: Skill Gap & JD Match ---
+# --- TAB 2: Job Match & Missing Skills ---
 with tab2:
   if sem_match:
     gap_score = float(gap_data.get("gap_score", 0) or 0)
@@ -1760,40 +2020,51 @@ with tab2:
 
     sm1, sm2, sm3, sm4 = st.columns(4, gap="medium")
     with sm1:
-      st.markdown(f'<div class="score-card"><span class="score-val {score_color(match_pct)}">{match_pct:.1f}%</span><span class="score-lbl">Semantic Match Rate</span></div>', unsafe_allow_html=True)
+      st.markdown(f'<div class="score-card"><span class="score-val {score_color(job_match_score)}">{job_match_score:.1f}%</span><span class="score-lbl">Job Match Score</span></div>', unsafe_allow_html=True)
     with sm2:
-      st.markdown(f'<div class="score-card"><span class="score-val {score_color(100 - gap_score)}">{gap_score:.1f}%</span><span class="score-lbl">Skill Gap Score</span></div>', unsafe_allow_html=True)
+      st.markdown(f'<div class="score-card"><span class="score-val {score_color(100 - gap_score)}">{gap_score:.1f}%</span><span class="score-lbl">Missing Skills Ratio</span></div>', unsafe_allow_html=True)
     with sm3:
-      st.markdown(f'<div class="score-card"><span class="score-val {sev_col}">{html.escape(str(gap_severity))}</span><span class="score-lbl">Gap Severity</span></div>', unsafe_allow_html=True)
+      st.markdown(f'<div class="score-card"><span class="score-val {sev_col}">{html.escape(str(gap_severity))}</span><span class="score-lbl">Gap Level</span></div>', unsafe_allow_html=True)
     with sm4:
-      st.markdown(f'<div class="score-card"><span class="score-val {score_color(mossga_score)}">{mossga_score:.1f}</span><span class="score-lbl">Hybrid Score</span></div>', unsafe_allow_html=True)
+      st.markdown(f'<div class="score-card"><span class="score-val {score_color(overall_match_score)}">{overall_match_score:.1f}</span><span class="score-lbl">Overall Match Score</span></div>', unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
     mg_left, mg_right = st.columns(2, gap="large")
 
     with mg_left:
-      st.markdown("### ✅ Matched JD Requirements")
-      if matched_list:
-        for m in matched_list:
-          sim = float(m.get("similarity", 0))
-          match_type = m.get("match_type", "semantic")
-          pill_cls = "pill-green" if sim >= 0.8 else ("pill-amber" if sim >= 0.6 else "pill-plum")
-          type_label = "Exact" if match_type == "exact" else "Semantic"
+      st.markdown("### Your Strengths & Skills to Improve")
+      if exact_strengths:
+        st.caption("Your Strengths (direct matches with the job description):")
+        for m in exact_strengths:
           st.markdown(f"""
           <div class="match-row">
             <div>
               <b style="color:#1a1523;">{html.escape(m['jd_skill'].title())}</b>
-              <span style="color:#8f889c; margin:0 6px;">&rarr;</span>
-              <span style="color:#6a4878; font-weight:600;">{html.escape(m['candidate_skill'].title())}</span>
-              <span class="kpi-pill pill-plum" style="margin-left:6px;">{type_label}</span>
+              <span class="kpi-pill pill-green" style="margin-left:8px;">Your Strength</span>
             </div>
-            <span class="kpi-pill {pill_cls}">{sim:.0%}</span>
+            <span class="kpi-pill pill-green">100%</span>
           </div>""", unsafe_allow_html=True)
-      else:
-        st.info("No matched skills above threshold.")
+
+      if partial_improve:
+        st.caption("Skills to Improve (related skills matched semantically, <100%):")
+        for m in partial_improve:
+          sim = float(m.get("similarity", 0))
+          st.markdown(f"""
+          <div class="match-row">
+            <div>
+              <b style="color:#1a1523;">{html.escape(m['jd_skill'].title())}</b>
+              <span style="color:#5b5568; margin:0 5px;">&larr;</span>
+              <span style="color:#5e3d70; font-weight:600;">{html.escape(m['candidate_skill'].title())}</span>
+              <span class="kpi-pill pill-amber" style="margin-left:6px;">Skill to Improve</span>
+            </div>
+            <span class="kpi-pill pill-amber">{sim:.0%}</span>
+          </div>""", unsafe_allow_html=True)
+
+      if not matched_list:
+        st.info("No matching skills found for this job description.")
 
     with mg_right:
-      st.markdown("### ⚠️ Missing Skills & Graph Reasoning")
+      st.markdown("### Missing Skills & How Your Score Was Calculated")
       explainable_insights = mossga_report.get("explainable_insights") or []
       if explainable_insights:
         for item in explainable_insights:
@@ -1812,17 +2083,17 @@ with tab2:
           sev_border = "#dc2626" if sev == "Critical" else ("#d97706" if sev == "Important" else "#735384")
           sev_pill = "pill-red" if sev == "Critical" else ("pill-amber" if sev == "Important" else "pill-plum")
           prereq_html = (
-            f"<div style='margin-top:8px; font-size:0.82rem; color:#b91c1c; background:#fef2f2; padding:6px 10px; border-radius:8px;'>"
-            f"<b>Missing Prerequisites:</b> {html.escape(', '.join(p.title() for p in prereqs))}</div>"
+            f"<div style='margin-top:8px; font-size:0.82rem; color:#991b1b; background:#fef2f2; padding:6px 10px; border-radius:8px;'>"
+            f"<b>Skill Connections — Foundational Skills First:</b> {html.escape(', '.join(p.title() for p in prereqs))}</div>"
             if prereqs else ""
           )
           st.markdown(f"""
           <div class="glass-card" style="padding:14px 16px; border-left:4px solid {sev_border};">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
               <b style="color:#1a1523; font-size:1rem;">{html.escape(skill_name.title())}</b>
               <span class="kpi-pill {sev_pill}">{html.escape(sev)} · Priority {importance}</span>
             </div>
-            <p style="color:#5b5568; font-size:0.88rem; margin:8px 0 0 0;">{html.escape(insight)}</p>
+            <p style="color:#4a4458; font-size:0.88rem; margin:7px 0 0 0;">{html.escape(insight)}</p>
             {prereq_html}
           </div>""", unsafe_allow_html=True)
       elif missing_detailed:
@@ -1835,14 +2106,13 @@ with tab2:
             <span class="kpi-pill {sev_pill}">{html.escape(sev)} · Priority {item['importance']}</span>
           </div>""", unsafe_allow_html=True)
       else:
-        st.success("Great alignment! No critical missing skills detected for this JD.")
+        st.success("All extracted skills from this job description matched your profile.")
 
-    # Light-themed Semantic Similarity Heatmap
     sim_matrix = sem_match.get("similarity_matrix", [])
     jd_resolved = sem_match.get("jd_resolved", [])
     cand_resolved = sem_match.get("candidate_resolved", [])
     if sim_matrix and len(sim_matrix) <= 20 and len(sim_matrix[0]) <= 20:
-      st.markdown("### 🗺️ JD vs Candidate Skill Similarity Matrix")
+      st.markdown("### Skill Match Heatmap")
       fig_heat = go.Figure(data=go.Heatmap(
         z=sim_matrix,
         x=[s.title() for s in cand_resolved[:20]],
@@ -1852,20 +2122,15 @@ with tab2:
         texttemplate="%{text}",
         textfont=dict(size=10, color="#1a1523"),
       ))
-      plotly_light_layout(fig_heat, height=460, title="Semantic Skill Cosine Similarity")
-      fig_heat.update_layout(xaxis_title="Candidate Skills", yaxis_title="Job Requirements")
+      plotly_light_layout(fig_heat, height=440, title="Job Skills vs Your Skills — Skill Match Matrix")
+      fig_heat.update_layout(xaxis_title="Your Skills", yaxis_title="Job Requirements")
       st.plotly_chart(fig_heat, use_container_width=True)
 
-  elif fusion_data.get("fused_skills"):
-    st.info("Paste a Job Description in the intake panel above to see semantic JD matching and skill gap severity.")
-    fused = fusion_data.get("fused_skills", [])
-    skill_html = "".join(f'<span class="skill-badge">{html.escape(s.title())}</span>' for s in fused)
-    st.markdown(f'<div class="glass-card">{skill_html}</div>', unsafe_allow_html=True)
   else:
-    st.markdown('<div class="empty-state"><span class="empty-state-icon">🎯</span><div class="empty-state-text">Provide a resume/skills and a job description to generate a semantic skill gap matrix.</div></div>', unsafe_allow_html=True)
+    st.info("Paste a Job Description and upload a Resume or link your GitHub profile to view your Job Match Score and Missing Skills.")
 
 
-# --- TAB 3: GitHub Proof ---
+# --- TAB 3: Skills Found in GitHub ---
 with tab3:
   gh = mossga_report.get("github_analysis")
   if gh:
@@ -1874,11 +2139,11 @@ with tab3:
       st.markdown(f"""
       <div class="glass-card">
         <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
-          <img src="{html.escape(profile.get('avatar_url', ''))}" style="width:62px; height:62px; border-radius:50%; border:2px solid #d7c7ea;" />
+          <img src="{html.escape(profile.get('avatar_url', ''))}" style="width:60px; height:60px; border-radius:50%; border:2px solid #d7c7ea;" />
           <div>
-            <div style="font-size:1.2rem; font-weight:800; color:#1a1523;">{html.escape(profile.get('name') or profile.get('username', ''))}</div>
-            <div style="color:#6b6578; font-size:0.86rem;">@{html.escape(profile.get('username', ''))} · {profile.get('public_repos', 0)} public repos · {profile.get('followers', 0)} followers</div>
-            <div style="color:#8f889c; font-size:0.84rem; margin-top:2px;">{html.escape(profile.get('bio') or 'No bio')}</div>
+            <div style="font-size:1.15rem; font-weight:800; color:#1a1523;">{html.escape(profile.get('name') or profile.get('username', ''))}</div>
+            <div style="color:#4a4458; font-size:0.86rem;">@{html.escape(profile.get('username', ''))} · {profile.get('public_repos', 0)} public repos · {profile.get('followers', 0)} followers</div>
+            <div style="color:#6b6578; font-size:0.83rem; margin-top:2px;">{html.escape(profile.get('bio') or 'No bio')}</div>
           </div>
         </div>
       </div>
@@ -1889,7 +2154,7 @@ with tab3:
       gm1.metric("Repos Analyzed", gh.get("repos_analyzed", 0))
       gm2.metric("Total Stars", metrics.get("total_stars", 0))
       gm3.metric("Languages", metrics.get("language_diversity", 0))
-      gm4.metric("Avg Complexity", f"{metrics.get('avg_project_complexity', 0)}%")
+      gm4.metric("Avg Project Complexity", f"{metrics.get('avg_project_complexity', 0)}%")
 
       languages = gh.get("languages", {})
       if languages:
@@ -1905,12 +2170,12 @@ with tab3:
           color_continuous_scale=[[0, "#d7c7ea"], [0.5, "#9b7fa8"], [1, "#735384"]],
         )
         fig_lang.update_traces(marker_line_width=0)
-        plotly_light_layout(fig_lang, height=340, title="Top Languages by Repository Volume")
+        plotly_light_layout(fig_lang, height=330, title="Top Languages in Public Repositories")
         st.plotly_chart(fig_lang, use_container_width=True)
 
       gh_skills = gh.get("skills", [])
       if gh_skills:
-        st.markdown("### Skills Inferred from GitHub")
+        st.markdown("### Skills Found in GitHub")
         skill_sources = gh.get("skill_sources", {})
         src_cols = st.columns(3, gap="medium")
         with src_cols[0]:
@@ -1920,7 +2185,7 @@ with tab3:
             st.markdown(badges or "*None*", unsafe_allow_html=True)
         with src_cols[1]:
           with st.container(border=True):
-            st.markdown("**From Topics**")
+            st.markdown("**From Repository Topics**")
             badges = "".join(f'<span class="skill-badge-blue">{html.escape(s)}</span>' for s in skill_sources.get("from_topics", []))
             st.markdown(badges or "*None*", unsafe_allow_html=True)
         with src_cols[2]:
@@ -1939,34 +2204,34 @@ with tab3:
           <div class="glass-card" style="padding:14px 18px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
               <div>
-                <b style="color:#1a1523; font-size:0.98rem;">{html.escape(proj['name'])}</b>
-                <span style="color:#6b6578; margin-left:10px; font-size:0.82rem;">⭐ {proj.get('stargazers_count', 0)} &nbsp;🍴 {proj.get('forks_count', 0)}</span>
+                <b style="color:#1a1523; font-size:0.96rem;">{html.escape(proj['name'])}</b>
+                <span style="color:#5b5568; margin-left:10px; font-size:0.82rem;">Stars: {proj.get('stargazers_count', 0)} · Forks: {proj.get('forks_count', 0)}</span>
               </div>
               <span style="color:{bar_color}; font-weight:700; font-size:0.88rem;">{complexity:.0f}%</span>
             </div>
             <div class="health-bar-track" style="height:6px; margin-bottom:7px;">
               <div class="health-bar-fill" style="background:{bar_color}; width:{min(100, complexity)}%;"></div>
             </div>
-            <span style="color:#5b5568; font-size:0.84rem;">{html.escape((proj.get('description') or 'No description')[:140])}</span>
+            <span style="color:#4a4458; font-size:0.84rem;">{html.escape((proj.get('description') or 'No description')[:140])}</span>
           </div>""", unsafe_allow_html=True)
 
     elif gh.get("status") == "no_repos":
       st.warning("GitHub profile found, but no public repositories were available to analyze.")
     else:
-      st.error("Could not fetch GitHub profile. Check the username/URL or API rate limit.")
+      st.error("Could not fetch GitHub profile. Please check the username/URL or wait for GitHub API rate limits.")
   else:
-    st.markdown('<div class="empty-state"><span class="empty-state-icon">🐙</span><div class="empty-state-text">Enter a GitHub username or URL in the intake panel to verify coding skills from public repositories.</div></div>', unsafe_allow_html=True)
+    st.info("Enter your GitHub username or profile link to see Skills Found in GitHub.")
 
 
-# --- TAB 4: Cross-Modal Fusion ---
+# --- TAB 4: Resume vs GitHub (Cross-Modal Comparison) ---
 with tab4:
   if fusion_data and fusion_data.get("fused_skills"):
     val = fusion_data.get("validation_summary", {})
     fm1, fm2, fm3, fm4 = st.columns(4)
     fm1.metric("Unique Skills", fusion_stats.get("total_unique", 0))
-    fm2.metric("Cross-Validated", fusion_stats.get("validated_count", 0))
-    fm3.metric("Validation Rate", f"{fusion_stats.get('validation_rate', 0)}%")
-    fm4.metric("Sources", f"R:{fusion_stats.get('resume_skill_count', 0)} · G:{fusion_stats.get('github_skill_count', 0)}")
+    fm2.metric("Confirmed in Both", fusion_stats.get("validated_count", 0))
+    fm3.metric("Cross-Check Rate", f"{fusion_stats.get('validation_rate', 0)}%")
+    fm4.metric("Resume vs GitHub", f"{fusion_stats.get('resume_skill_count', 0)} / {fusion_stats.get('github_skill_count', 0)}")
 
     if mossga_report.get("fusion_summary"):
       st.info(mossga_report["fusion_summary"])
@@ -1974,7 +2239,7 @@ with tab4:
     comp1, comp2, comp3 = st.columns(3, gap="medium")
     with comp1:
       with st.container(border=True):
-        st.markdown("#### ✅ Verified in Both")
+        st.markdown("#### Confirmed in Both")
         items = val.get("both_sources", [])
         if items:
           for s in items:
@@ -1985,7 +2250,7 @@ with tab4:
 
     with comp2:
       with st.container(border=True):
-        st.markdown("#### 📄 Resume Only")
+        st.markdown("#### Skills Found in Resume Only")
         items = val.get("resume_only", [])
         if items:
           for s in items:
@@ -1996,7 +2261,7 @@ with tab4:
 
     with comp3:
       with st.container(border=True):
-        st.markdown("#### 🐙 GitHub Only (Add to Resume)")
+        st.markdown("#### Skills Found in GitHub Only")
         items = val.get("github_only", [])
         if items:
           for s in items:
@@ -2023,44 +2288,44 @@ with tab4:
         color_discrete_map={"Both": "#059669", "Resume": "#735384", "GitHub": "#d97706"},
       )
       fig_conf.update_traces(marker_line_width=0)
-      plotly_light_layout(fig_conf, height=360, title="Top Skill Confidence Scores")
+      plotly_light_layout(fig_conf, height=340, title="Skill Confidence Across Resume & GitHub")
       st.plotly_chart(fig_conf, use_container_width=True)
   else:
-    st.markdown('<div class="empty-state"><span class="empty-state-icon">🧬</span><div class="empty-state-text">Provide a resume and/or GitHub profile to inspect cross-modal skill confidence fusion.</div></div>', unsafe_allow_html=True)
+    st.info("Upload a resume and/or enter your GitHub username to compare Skills Found in Resume vs Skills Found in GitHub.")
 
 
-# --- TAB 5: Action Plan & Roadmap ---
+# --- TAB 5: What to Learn Next (Recommendations & Roadmap) ---
 with tab5:
   recs = mossga_report.get("recommendations") or {}
   skill_recs = recs.get("skill_recommendations", [])
   career_path_data = mossga_report.get("career_path") or {}
 
   if skill_recs:
-    st.markdown("### 📚 Priority Upskilling & Courses")
+    st.markdown("### What to Learn Next (Courses & Priorities)")
     for rec in skill_recs:
       imp = rec.get("importance", "Medium")
       imp_pill = "pill-red" if imp == "Critical" else ("pill-amber" if imp == "Important" else "pill-plum")
       courses_links = " · ".join(
-        f'<a href="{html.escape(c.get("url", "#"))}" target="_blank" style="color:#6a4878; font-weight:600; text-decoration:none;">{html.escape(c["title"])}</a> <span style="color:#8f889c;">({html.escape(c["platform"])})</span>'
+        f'<a href="{html.escape(c.get("url", "#"))}" target="_blank" style="color:#5e3d70; font-weight:600; text-decoration:none;">{html.escape(c["title"])}</a> <span style="color:#6b6578;">({html.escape(c["platform"])})</span>'
         for c in rec.get("courses", [])
       )
       st.markdown(f"""
-      <div class="glass-card" style="padding:15px 18px;">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <b style="color:#1a1523; font-size:1.02rem;">{html.escape(rec['skill'].title())}</b>
+      <div class="glass-card" style="padding:14px 18px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+          <b style="color:#1a1523; font-size:1rem;">{html.escape(rec['skill'].title())}</b>
           <span class="kpi-pill {imp_pill}">{html.escape(imp)}</span>
         </div>
-        <p style="color:#5b5568; font-size:0.88rem; margin:6px 0;">{html.escape(rec['action'])}</p>
-        <div style="font-size:0.84rem;">🎓 {courses_links}</div>
+        <p style="color:#4a4458; font-size:0.88rem; margin:6px 0;">{html.escape(rec['action'])}</p>
+        <div style="font-size:0.84rem;">Resources: {courses_links}</div>
       </div>""", unsafe_allow_html=True)
 
   if career_path_data.get("next_skills"):
-    st.markdown("### 🔮 Next Best Skills (Knowledge Graph)")
+    st.markdown("### Related Next Skills (Based on Skill Connections)")
     ns_html = "".join(f'<span class="skill-badge-green">{html.escape(s.title())}</span>' for s in career_path_data["next_skills"])
     st.markdown(f'<div class="glass-card" style="padding:14px;">{ns_html}</div>', unsafe_allow_html=True)
 
   if recs.get("career_steps") or recs.get("improvement_areas"):
-    st.markdown("### 🧭 Personalized Action Steps")
+    st.markdown("### Actionable Career Steps")
     with st.container(border=True):
       for step in recs.get("career_steps", []):
         st.markdown(step)
@@ -2068,38 +2333,38 @@ with tab5:
         st.markdown(area)
 
   if roadmap:
-    st.markdown("### 🛤️ Structured Learning Roadmap")
+    st.markdown("### Personalized Learning Roadmap")
     for step in roadmap:
       level_key = "beginner" if "Beginner" in step["level"] else ("intermediate" if "Intermediate" in step["level"] else "advanced")
       color_map = {"beginner": "#059669", "intermediate": "#735384", "advanced": "#2563eb"}
       c = color_map[level_key]
       st.markdown(f"""
       <div class="roadmap-card roadmap-{level_key}">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
           <b style="color:{c};">{html.escape(step['level'])}</b>
           <span class="kpi-pill pill-plum">{html.escape(step['timeline'])}</span>
         </div>
         <div style="color:#1a1523; font-size:0.92rem; font-weight:600; margin-bottom:4px;">{html.escape(step['focus'])}</div>
-        <div style="color:#5b5568; font-size:0.83rem;">📦 {html.escape(', '.join(step['technologies']))}</div>
-        <div style="color:#6b6578; font-size:0.81rem; margin-top:4px;">📖 {html.escape(step['resources'])}</div>
+        <div style="color:#4a4458; font-size:0.83rem;">Skills: {html.escape(', '.join(step['technologies']))}</div>
+        <div style="color:#5b5568; font-size:0.81rem; margin-top:4px;">Resources: {html.escape(step['resources'])}</div>
       </div>""", unsafe_allow_html=True)
 
   if job_recs:
-    st.markdown("### 💼 Recommended Roles for Your Profile")
+    st.markdown("### Suggested Job Roles Based on Your Skills")
     for job in job_recs:
       m_pct = job.get("match_percent", "—")
       st.markdown(f"""
-      <div class="glass-card" style="padding:15px 18px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-          <b style="color:#1a1523; font-size:1.02rem;">{html.escape(job['role'])}</b>
+      <div class="glass-card" style="padding:14px 18px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+          <b style="color:#1a1523; font-size:1rem;">{html.escape(job['role'])}</b>
           <span class="kpi-pill pill-green">{m_pct}% match</span>
         </div>
-        <span style="color:#5b5568; font-size:0.88rem;">{html.escape(job['reason'])}</span>
+        <span style="color:#4a4458; font-size:0.88rem;">{html.escape(job['reason'])}</span>
       </div>""", unsafe_allow_html=True)
 
   if parsed_skills:
-    st.markdown("### 💡 Career Guidance")
+    st.markdown("### Career Guidance")
     st.info(generate_career_guidance(level, target_role_disp))
 
   if not skill_recs and not roadmap and not job_recs:
-    st.markdown('<div class="empty-state"><span class="empty-state-icon">💡</span><div class="empty-state-text">Add a resume + job description to unlock tailored courses and career steps.</div></div>', unsafe_allow_html=True)
+    st.info("Add a resume and job description, or specify a desired role, to generate learning recommendations.")
