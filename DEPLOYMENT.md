@@ -1,96 +1,56 @@
-# MoSSGA — Deployment Guide
+# MoSSGA â€” Deployment Guide
 
 ## Run Locally
 
 ```bash
-# 1. Install dependencies
+# 1. Install dependencies (CPU-only PyTorch + prebuilt spaCy wheel included)
 pip install -r requirements.txt
 
-# 2. Download spaCy model (one-time)
-python -m spacy download en_core_web_sm
-
-# 3. (Optional) Create .env file for GitHub token
+# 2. (Optional) Create .env file for higher GitHub API rate limits
 copy .env.example .env
 # Edit .env and add your GITHUB_TOKEN
 
-# 4. Run the app
+# 3. Run the app
 streamlit run app.py
 ```
 
-Open http://localhost:8501 in your browser.
+Open `http://localhost:8501` in your browser.
 
 ---
 
-## Option 1: Streamlit Cloud (Recommended — Free & Easiest)
+## Option 1: Streamlit Community Cloud (Free & Easiest)
 
-**Best for:** Quick sharing, demos, public apps.
+**Best for:** Quick demos and sharing (`mossga.streamlit.app`).
 
-1. Push your repo to GitHub
-2. Go to [share.streamlit.io](https://share.streamlit.io) ? Sign in with GitHub
-3. Click **New app** ? Select your repo ? Set **Main file path** to `app.py`
-4. (Optional) Under **Advanced settings ? Secrets**, add:
-   ```
-   GITHUB_TOKEN = "your_github_personal_access_token"
-   ```
-5. Click **Deploy** — done! ?
+1. Push your repo to GitHub.
+2. Go to [share.streamlit.io](https://share.streamlit.io) and sign in with GitHub.
+3. Click **New app**, select your repo, and set **Main file path** to `app.py`.
+4. *(Recommended)* Under **Advanced settings**, choose **Python 3.11** and optionally add `GITHUB_TOKEN` under **Secrets**.
+5. Click **Deploy**.
 
-> **Note:** Streamlit Cloud automatically runs `pip install -r requirements.txt`.
-> The spaCy model is downloaded at first startup via the fallback in `preprocessing.py`.
+> **About Sleep / Hibernation on Streamlit Cloud:** Free-tier Streamlit Community Cloud apps automatically go to sleep after **12 hours of inactivity** (no official toggle disables this). Open the URL once 5â€“10 minutes before interviews or recruiter demos to wake it. `requirements.txt` uses CPU-only PyTorch (`--extra-index-url https://download.pytorch.org/whl/cpu`) and the prebuilt `en_core_web_sm` wheel so cold rebuilds and wakeups stay fast without downloading CUDA libraries.
 
 ---
 
-## Option 2: Render.com (Free tier, full control)
+## Option 2: Docker / 24-7 Cloud Hosting (No Sleep)
 
-**Best for:** Production APIs, always-on apps.
+Use the included `Dockerfile` on **Render**, **Railway**, **Google Cloud Run**, or any VPS when you want zero hibernation or pre-baked models:
 
-1. Go to [render.com](https://render.com) ? New ? **Web Service**
-2. Connect your GitHub repository
-3. Configure:
-   - **Environment:** Python
-   - **Build Command:** `pip install -r requirements.txt && python -m spacy download en_core_web_sm`
-   - **Start Command:** `streamlit run app.py --server.port $PORT --server.address 0.0.0.0`
-4. Under **Environment Variables**, add (optional):
-   - `GITHUB_TOKEN` = your token
-   - `HF_HUB_DISABLE_SYMLINKS_WARNING` = `1`
-5. Click **Create Web Service** ?
+```bash
+docker build -t mossga-pro .
+docker run -p 8501:8501 -e PORT=8501 mossga-pro
+```
+
+- `Dockerfile` pre-caches `all-MiniLM-L6-v2` and installs `en_core_web_sm` during image build, so container startups do not wait for model downloads.
+- Also works with **Hugging Face Spaces (Docker SDK)** (`PORT=7860` default, 48-hour inactivity window with automatic wake-up on page visit).
 
 ---
 
-## Option 3: Railway.app
+## Option 3: Render.com / Railway.app (Python Runtime)
 
-1. Go to [railway.app](https://railway.app) ? New Project ? Deploy from GitHub
-2. Add environment variables:
-   - `GITHUB_TOKEN` (optional)
-3. Railway auto-detects the `Procfile` — done! ?
-
----
-
-## Option 4: Heroku
-
-1. Install [Heroku CLI](https://devcenter.heroku.com/articles/heroku-cli)
-2. Run:
-   ```bash
-   heroku create mossga-app
-   git push heroku main
-   ```
-3. Add buildpacks if needed:
-   ```bash
-   heroku buildpacks:add heroku/python
-   ```
-
----
-
-## Environment Variables Reference
-
-| Variable | Required | Description |
-|---|---|---|
-| `GITHUB_TOKEN` | Optional | GitHub Personal Access Token — raises API limit from 60 to 5000 req/hr |
-| `HF_HUB_DISABLE_SYMLINKS_WARNING` | Optional | Set to `1` to suppress HuggingFace symlinks warning on Windows |
-
----
-
-## Notes
-
-- The **SBERT model** (`all-MiniLM-L6-v2`, ~90MB) is downloaded automatically on first run and cached.
-- The **XGBoost ML model** (`data/ml_model.pkl`) is auto-generated at first startup with synthetic training data.
-- The `spaCy` model (`en_core_web_sm`) must be explicitly downloaded via `python -m spacy download en_core_web_sm`.
+1. Connect your GitHub repository.
+2. **Build Command:** `pip install -r requirements.txt`
+3. **Start Command:** `streamlit run app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true`
+4. Optional environment variables:
+   - `GITHUB_TOKEN`: GitHub Personal Access Token (raises GitHub REST API limit from 60 to 5,000 req/hr)
+   - `HF_HUB_DISABLE_SYMLINKS_WARNING`: `1`
