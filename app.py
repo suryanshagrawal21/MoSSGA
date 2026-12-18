@@ -965,6 +965,257 @@ def build_pdf_report_bytes(report_lines: list[str]) -> bytes:
   return bytes(pdf_buf)
 
 
+RESUME_STYLES = {
+  "Modern Purple": {
+    "accent_hex": "#735384",
+    "accent_rgb": (0.451, 0.325, 0.518),
+    "soft_bg": "#f7f3fc",
+    "badge_bg": "#f1ecf7",
+    "badge_fg": "#5e3d70",
+    "desc": "Plum accent header, soft skill pills, clean modern spacing.",
+  },
+  "Classic ATS": {
+    "accent_hex": "#1f2937",
+    "accent_rgb": (0.122, 0.161, 0.216),
+    "soft_bg": "#ffffff",
+    "badge_bg": "#f3f4f6",
+    "badge_fg": "#1f2937",
+    "desc": "Traditional recruiter-ready layout with crisp section rules.",
+  },
+  "Minimalist Executive": {
+    "accent_hex": "#2563eb",
+    "accent_rgb": (0.145, 0.388, 0.922),
+    "soft_bg": "#fbfcfe",
+    "badge_bg": "#eff6ff",
+    "badge_fg": "#1e40af",
+    "desc": "Clean left accent strip with airy executive typography.",
+  },
+}
+
+
+def build_resume_text_from_builder(
+  name: str,
+  contact: str,
+  headline: str,
+  summary: str,
+  education: str,
+  experience: str,
+  projects: str,
+  skills: str,
+) -> str:
+  """Combines builder fields into structured ATS-readable plain text for MoSSGA extraction."""
+  sections = []
+  header_parts = [p.strip() for p in (name, headline, contact) if p and p.strip()]
+  if header_parts:
+    sections.append("\n".join(header_parts))
+  if summary.strip():
+    sections.append(f"Summary\n{summary.strip()}")
+  if education.strip():
+    sections.append(f"Education\n{education.strip()}")
+  if experience.strip():
+    sections.append(f"Experience\n{experience.strip()}")
+  if projects.strip():
+    sections.append(f"Projects\n{projects.strip()}")
+  if skills.strip():
+    sections.append(f"Skills\n{skills.strip()}")
+  return "\n\n".join(sections)
+
+
+def render_styled_resume_preview(
+  style_name: str,
+  name: str,
+  contact: str,
+  headline: str,
+  summary: str,
+  education: str,
+  experience: str,
+  projects: str,
+  skills: str,
+) -> str:
+  """Renders an HTML preview card styled according to the user's chosen template."""
+  cfg = RESUME_STYLES.get(style_name, RESUME_STYLES["Modern Purple"])
+  accent = cfg["accent_hex"]
+  bg = cfg["soft_bg"]
+
+  header_style = (
+    f"background:{bg}; border-top:5px solid {accent}; padding:16px 18px; border-radius:10px;"
+    if style_name == "Modern Purple"
+    else (
+      f"border-bottom:2px solid {accent}; padding:10px 4px 12px 4px;"
+      if style_name == "Classic ATS"
+      else f"border-left:5px solid {accent}; padding:8px 14px; background:{bg};"
+    )
+  )
+
+  def _sec_html(title: str, body: str) -> str:
+    if not body.strip():
+      return ""
+    lines_html = "".join(
+      f"<div style='margin:3px 0; color:#363042; font-size:0.84rem;'>{html.escape(ln.strip())}</div>"
+      for ln in body.strip().splitlines() if ln.strip()
+    )
+    return (
+      f"<div style='margin-top:12px;'>"
+      f"  <div style='font-size:0.78rem; font-weight:800; color:{accent}; text-transform:uppercase; "
+      f"  letter-spacing:0.07em; border-bottom:1px solid #e6dff0; padding-bottom:3px; margin-bottom:5px;'>{html.escape(title)}</div>"
+      f"  {lines_html}"
+      f"</div>"
+    )
+
+  skills_html = ""
+  if skills.strip():
+    skill_items = [s.strip() for s in skills.split(",") if s.strip()]
+    if style_name == "Classic ATS":
+      skills_inner = f"<div style='font-size:0.84rem; color:#1f2937;'>{html.escape(', '.join(skill_items))}</div>"
+    else:
+      skills_inner = "".join(
+        f"<span style='display:inline-block; background:{cfg['badge_bg']}; color:{cfg['badge_fg']}; "
+        f"padding:2px 9px; border-radius:999px; font-size:0.76rem; font-weight:600; margin:2px;'>{html.escape(s)}</span>"
+        for s in skill_items
+      )
+    skills_html = (
+      f"<div style='margin-top:12px;'>"
+      f"  <div style='font-size:0.78rem; font-weight:800; color:{accent}; text-transform:uppercase; "
+      f"  letter-spacing:0.07em; border-bottom:1px solid #e6dff0; padding-bottom:3px; margin-bottom:5px;'>Skills</div>"
+      f"  {skills_inner}"
+      f"</div>"
+    )
+
+  disp_name = html.escape(name.strip() or "Your Name")
+  disp_head = f"<div style='font-size:0.9rem; font-weight:600; color:{accent}; margin-top:2px;'>{html.escape(headline.strip())}</div>" if headline.strip() else ""
+  disp_contact = f"<div style='font-size:0.78rem; color:#5b5568; margin-top:3px;'>{html.escape(contact.strip())}</div>" if contact.strip() else ""
+
+  return (
+    f"<div style='background:#ffffff; border:1px solid #dfd6ec; border-radius:12px; padding:18px 20px; box-shadow:0 2px 8px rgba(0,0,0,0.04);'>"
+    f"  <div style='{header_style}'>"
+    f"    <div style='font-size:1.25rem; font-weight:800; color:#1a1523;'>{disp_name}</div>"
+    f"    {disp_head}{disp_contact}"
+    f"  </div>"
+    f"  {_sec_html('Summary', summary)}"
+    f"  {_sec_html('Education', education)}"
+    f"  {_sec_html('Experience', experience)}"
+    f"  {_sec_html('Projects', projects)}"
+    f"  {skills_html}"
+    f"</div>"
+  )
+
+
+def build_styled_resume_pdf_bytes(
+  style_name: str,
+  name: str,
+  contact: str,
+  headline: str,
+  summary: str,
+  education: str,
+  experience: str,
+  projects: str,
+  skills: str,
+) -> bytes:
+  """Builds a styled pure-Python PDF resume reflecting the chosen template."""
+  cfg = RESUME_STYLES.get(style_name, RESUME_STYLES["Modern Purple"])
+  r, g, b = cfg["accent_rgb"]
+
+  # Build draw instructions as tuples: (kind, text, font, size, color_rgb)
+  items: list[tuple] = []
+  items.append(("text", (name.strip() or "Candidate Resume"), "/F2", 18, (0.10, 0.08, 0.14)))
+  if headline.strip():
+    items.append(("text", headline.strip(), "/F2", 11, (r, g, b)))
+  if contact.strip():
+    items.append(("text", contact.strip(), "/F1", 9, (0.36, 0.33, 0.41)))
+  items.append(("rule", "", "", 0, (r, g, b)))
+
+  for sec_title, sec_body in [
+    ("SUMMARY", summary),
+    ("EDUCATION", education),
+    ("EXPERIENCE", experience),
+    ("PROJECTS", projects),
+    ("SKILLS", skills),
+  ]:
+    if sec_body.strip():
+      items.append(("spacer", "", "", 6, (0, 0, 0)))
+      items.append(("text", sec_title, "/F2", 10, (r, g, b)))
+      items.append(("thin_rule", "", "", 0, (0.85, 0.82, 0.90)))
+      for raw_ln in sec_body.strip().splitlines():
+        raw_ln = raw_ln.strip()
+        if not raw_ln:
+          continue
+        for wline in textwrap.wrap(raw_ln, width=86, break_long_words=True):
+          items.append(("text", wline, "/F1", 10, (0.15, 0.13, 0.20)))
+
+  # Paginate onto Letter pages (612 x 792)
+  pages_cmds: list[list[str]] = []
+  cur_cmds: list[str] = []
+  y = 748
+
+  def _flush_page():
+    nonlocal cur_cmds, y
+    if style_name == "Modern Purple":
+      cur_cmds.insert(0, f"{r:.3f} {g:.3f} {b:.3f} rg 0 780 612 12 re f")
+    elif style_name == "Minimalist Executive":
+      cur_cmds.insert(0, f"{r:.3f} {g:.3f} {b:.3f} rg 28 36 4 720 re f")
+    pages_cmds.append(cur_cmds)
+    cur_cmds = []
+    y = 748
+
+  for kind, txt, font, sz, col in items:
+    if y < 60:
+      _flush_page()
+    if kind == "spacer":
+      y -= int(sz)
+    elif kind == "rule":
+      cur_cmds.append(f"{col[0]:.3f} {col[1]:.3f} {col[2]:.3f} RG 1.5 w 48 {y} m 564 {y} l S")
+      y -= 14
+    elif kind == "thin_rule":
+      cur_cmds.append(f"{col[0]:.3f} {col[1]:.3f} {col[2]:.3f} RG 0.6 w 48 {y + 3} m 564 {y + 3} l S")
+      y -= 10
+    elif kind == "text":
+      esc = _pdf_escape(txt)
+      cur_cmds.append(f"BT {font} {sz} Tf {col[0]:.3f} {col[1]:.3f} {col[2]:.3f} rg 48 {y} Td ({esc}) Tj ET")
+      y -= int(sz * 1.45)
+
+  if cur_cmds or not pages_cmds:
+    _flush_page()
+
+  objects: list[bytes] = [
+    b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    b"",
+    b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n",
+  ]
+  page_ids = []
+  next_id = 5
+  for p_cmds in pages_cmds:
+    stream_bytes = "\n".join(p_cmds).encode("latin-1")
+    cid, pid = next_id, next_id + 1
+    next_id += 2
+    objects.append(
+      f"{cid} 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n".encode("latin-1")
+      + stream_bytes
+      + b"\nendstream\nendobj\n"
+    )
+    objects.append(
+      f"{pid} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+      f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {cid} 0 R >>\nendobj\n".encode("latin-1")
+    )
+    page_ids.append(pid)
+
+  kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+  objects[1] = f"2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>\nendobj\n".encode("latin-1")
+
+  buf = bytearray(b"%PDF-1.4\n")
+  offsets = [0]
+  for obj in objects:
+    offsets.append(len(buf))
+    buf.extend(obj)
+  xref_pos = len(buf)
+  buf.extend(f"xref\n0 {len(offsets)}\n".encode("latin-1"))
+  buf.extend(b"0000000000 65535 f \n")
+  for off in offsets[1:]:
+    buf.extend(f"{off:010d} 00000 n \n".encode("latin-1"))
+  buf.extend(f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("latin-1"))
+  return bytes(buf)
+
+
 # ---------------------------------------------------------------------------
 # UI Formatting Helpers
 # ---------------------------------------------------------------------------
@@ -1015,6 +1266,16 @@ ROLE_OPTIONS = ["(Optional — Search or Select Role)"] + [r.title() for r in RO
 
 DEFAULTS = {
   "active_nav": "Skill Analyzer",
+  "resume_mode_val": "Upload Self-Made Resume",
+  "rb_style_val": "Modern Purple",
+  "rb_name_val": "",
+  "rb_contact_val": "",
+  "rb_headline_val": "",
+  "rb_summary_val": "",
+  "rb_edu_val": "",
+  "rb_exp_val": "",
+  "rb_proj_val": "",
+  "rb_skills_val": "",
   "role_select_val": "(Optional — Search or Select Role)",
   "prev_role_select_val": "(Optional — Search or Select Role)",
   "target_role_val": "",
@@ -1037,6 +1298,17 @@ def _reset_advanced_settings():
   st.session_state.cfg_use_sbert = True
 
 
+def _fill_example_resume_builder():
+  st.session_state.rb_name_val = "Aarav Sharma"
+  st.session_state.rb_headline_val = "Machine Learning Engineer"
+  st.session_state.rb_contact_val = "aarav.sharma@example.com | Bengaluru, India | github.com/suryanshagrawal21"
+  st.session_state.rb_summary_val = "Final-year B.Tech Computer Science student focused on NLP, machine learning pipelines, and containerized backend APIs."
+  st.session_state.rb_edu_val = "B.Tech in Computer Science & Engineering, ABC Institute of Technology (2022 - 2026) | CGPA: 8.7/10"
+  st.session_state.rb_exp_val = "ML Engineer Intern at TechCorp (May 2025 - Aug 2025): Built Python, PyTorch, and Scikit-learn pipelines deployed via Docker."
+  st.session_state.rb_proj_val = "MoSSGA Skill Gap System: Developed a semantic resume & GitHub analyzer using Python, Sentence-BERT, spaCy, NetworkX, and SQL."
+  st.session_state.rb_skills_val = "Python, PyTorch, Scikit-learn, SQL, Docker, Git, NLP, Machine Learning"
+
+
 def _load_demo(role_select: str, custom_role: str, skills: str, github_user: str, jd: str):
   st.session_state.role_select_val = role_select
   st.session_state.prev_role_select_val = role_select
@@ -1050,6 +1322,8 @@ def _load_demo(role_select: str, custom_role: str, skills: str, github_user: str
 
 def _clear_inputs():
   _load_demo("(Optional — Search or Select Role)", "", "", "", "")
+  for rk in ("rb_name_val", "rb_contact_val", "rb_headline_val", "rb_summary_val", "rb_edu_val", "rb_exp_val", "rb_proj_val", "rb_skills_val"):
+    st.session_state[rk] = ""
 
 
 # ---------------------------------------------------------------------------
@@ -1516,20 +1790,99 @@ in_left, in_right = st.columns([1.0, 1.08], gap="large")
 
 with in_left:
   with st.container(border=True):
-    st.markdown('<div class="input-section-title">1 · Upload Your Resume <span class="req-tag">Optional · Recommended</span></div>', unsafe_allow_html=True)
-    uploaded_files = st.file_uploader(
-      "Upload Your Resume (PDF or DOCX)",
-      type=["pdf", "docx"],
-      accept_multiple_files=True,
-      help="Upload one or more text-based PDF or DOCX resumes to extract skills, education, experience, and projects.",
+    st.markdown('<div class="input-section-title">1 · Your Resume <span class="req-tag">Optional · Recommended</span></div>', unsafe_allow_html=True)
+    resume_mode = st.radio(
+      "Choose Resume Input Method",
+      options=["Upload Self-Made Resume", "Create Resume Here"],
+      key="resume_mode_val",
+      horizontal=True,
+      help="Upload your own PDF/DOCX resume or create a styled resume directly inside MoSSGA Pro.",
     )
-    if uploaded_files:
-      file_pills = "".join(
-        f'<div class="check-row"><span><b>{html.escape(f.name)}</b></span>'
-        f'<span class="kpi-pill pill-green">{max(1, round(f.size / 1024))} KB</span></div>'
-        for f in uploaded_files
+
+    uploaded_files = None
+    built_resume_text = ""
+
+    if resume_mode == "Upload Self-Made Resume":
+      uploaded_files = st.file_uploader(
+        "Upload Your Resume (PDF or DOCX)",
+        type=["pdf", "docx"],
+        accept_multiple_files=True,
+        help="Upload one or more text-based PDF or DOCX resumes to extract skills, education, experience, and projects.",
       )
-      st.markdown(file_pills, unsafe_allow_html=True)
+      if uploaded_files:
+        file_pills = "".join(
+          f'<div class="check-row"><span><b>{html.escape(f.name)}</b></span>'
+          f'<span class="kpi-pill pill-green">{max(1, round(f.size / 1024))} KB</span></div>'
+          for f in uploaded_files
+        )
+        st.markdown(file_pills, unsafe_allow_html=True)
+    else:
+      st.caption("Build your resume here in your preferred style, preview or download the PDF, and analyze it immediately.")
+      sb_c1, sb_c2 = st.columns([1.8, 1.0], gap="small")
+      with sb_c1:
+        rb_style = st.selectbox(
+          "Resume Style",
+          options=list(RESUME_STYLES.keys()),
+          key="rb_style_val",
+          help="Choose the visual template used for the live preview and PDF download.",
+        )
+      with sb_c2:
+        st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+        st.button(
+          "Fill Sample Resume",
+          key="btn_fill_sample_resume",
+          use_container_width=True,
+          type="secondary",
+          on_click=_fill_example_resume_builder,
+        )
+      st.caption(RESUME_STYLES[rb_style]["desc"])
+
+      r_n, r_h = st.columns(2, gap="small")
+      with r_n:
+        rb_name = st.text_input("Full Name", value=st.session_state.rb_name_val, placeholder="e.g. Aarav Sharma")
+      with r_h:
+        rb_headline = st.text_input("Headline / Title", value=st.session_state.rb_headline_val, placeholder="e.g. ML Engineer / B.Tech CSE")
+      rb_contact = st.text_input("Email, City & Links", value=st.session_state.rb_contact_val, placeholder="email@example.com | City | LinkedIn / GitHub")
+      rb_summary = st.text_area("Professional Summary", value=st.session_state.rb_summary_val, height=68, placeholder="2-3 lines summarizing your background and career focus...")
+      rb_edu = st.text_area("Education", value=st.session_state.rb_edu_val, height=68, placeholder="Degree, University, Graduation Year, CGPA...")
+      rb_exp = st.text_area("Experience / Internships", value=st.session_state.rb_exp_val, height=78, placeholder="Role, Company, Dates, and tools/achievements...")
+      rb_proj = st.text_area("Projects", value=st.session_state.rb_proj_val, height=78, placeholder="Project name, tech stack used, and measurable outcome...")
+      rb_skills = st.text_input("Skills in Resume (Comma-Separated)", value=st.session_state.rb_skills_val, placeholder="Python, SQL, Docker, React, PyTorch...")
+
+      st.session_state.rb_name_val = rb_name
+      st.session_state.rb_headline_val = rb_headline
+      st.session_state.rb_contact_val = rb_contact
+      st.session_state.rb_summary_val = rb_summary
+      st.session_state.rb_edu_val = rb_edu
+      st.session_state.rb_exp_val = rb_exp
+      st.session_state.rb_proj_val = rb_proj
+      st.session_state.rb_skills_val = rb_skills
+
+      built_resume_text = build_resume_text_from_builder(
+        rb_name, rb_contact, rb_headline, rb_summary, rb_edu, rb_exp, rb_proj, rb_skills
+      )
+
+      if built_resume_text.strip():
+        with st.expander("Preview & Download Your Styled Resume", expanded=False):
+          st.markdown(
+            render_styled_resume_preview(
+              rb_style, rb_name, rb_contact, rb_headline, rb_summary, rb_edu, rb_exp, rb_proj, rb_skills
+            ),
+            unsafe_allow_html=True,
+          )
+          st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+          styled_pdf = build_styled_resume_pdf_bytes(
+            rb_style, rb_name, rb_contact, rb_headline, rb_summary, rb_edu, rb_exp, rb_proj, rb_skills
+          )
+          safe_fname = (rb_name.strip() or "custom_resume").lower().replace(" ", "_")
+          st.download_button(
+            f"Download Styled Resume PDF ({rb_style})",
+            data=styled_pdf,
+            file_name=f"{safe_fname}_{rb_style.lower().replace(' ', '_')}.pdf",
+            mime="application/pdf",
+            key="dl_styled_resume_pdf",
+            use_container_width=True,
+          )
 
     st.markdown('<div class="input-section-title" style="margin-top:0.75rem;">2 · Your GitHub Profile <span class="req-tag">Optional</span></div>', unsafe_allow_html=True)
     github_input = st.text_input(
@@ -1553,10 +1906,9 @@ with in_right:
     selected_role_opt = st.selectbox(
       "Search or Select Desired Job Role",
       options=ROLE_OPTIONS,
-      index=ROLE_OPTIONS.index(st.session_state.role_select_val) if st.session_state.role_select_val in ROLE_OPTIONS else 0,
+      key="role_select_val",
       help="Start typing to search standard benchmark roles, or choose 'Custom Role' to enter any job title.",
     )
-    st.session_state.role_select_val = selected_role_opt
 
     if selected_role_opt != st.session_state.prev_role_select_val:
       st.session_state.prev_role_select_val = selected_role_opt
@@ -1608,13 +1960,15 @@ st.markdown("""
 # ---------------------------------------------------------------------------
 
 if run_btn:
-  has_resumes = bool(uploaded_files)
+  has_uploaded_resumes = resume_mode == "Upload Self-Made Resume" and bool(uploaded_files)
+  has_built_resume = resume_mode == "Create Resume Here" and bool(built_resume_text.strip())
+  has_resumes = has_uploaded_resumes or has_built_resume
   has_role_skills = bool(target_role.strip() or manual_skills.strip())
   has_jd = bool(jd_input.strip())
   has_github = bool(github_input.strip())
 
   if not has_resumes and not has_role_skills and not has_jd and not has_github:
-    st.warning("Please provide at least one input (a resume, GitHub profile, job role/skills, or a job description), or pick a profile under **Try a Demo** in the sidebar.")
+    st.warning("Please upload or create a resume, enter a GitHub profile, job role/skills, or a job description — or pick a sample under **Try a Demo** in the sidebar.")
     st.stop()
 
   progress_bar = st.progress(5, text="Starting skill analysis...")
@@ -1623,7 +1977,7 @@ if run_btn:
     resume_text_first = ""
     empty_files = []
 
-    if has_resumes:
+    if has_uploaded_resumes:
       progress_bar.progress(20, text="Reading uploaded resume files...")
       for i, file in enumerate(uploaded_files):
         progress_bar.progress(
@@ -1650,6 +2004,10 @@ if run_btn:
           all_resume_skills.extend(extract_skills(text))
 
       all_resume_skills = list(set(all_resume_skills))
+    elif has_built_resume:
+      progress_bar.progress(25, text="Reading your custom-built resume...")
+      resume_text_first = built_resume_text
+      all_resume_skills = list(set(extract_skills(built_resume_text)))
 
     if empty_files:
       st.warning(
@@ -1733,8 +2091,11 @@ if run_btn:
       tfidf_score = float(calculate_similarity([cleaned], jd_proc)[0])
       sbert_score = float(calculate_sbert_similarity([cleaned], jd_proc)[0]) if use_sbert else 0.0
 
-    if has_resumes:
-      mode_label = "Full Resume Analysis"
+    if has_uploaded_resumes:
+      mode_label = "Full Resume Analysis (Uploaded)"
+      badge_class = "mode-full"
+    elif has_built_resume:
+      mode_label = f"Built Resume Analysis ({st.session_state.rb_style_val})"
       badge_class = "mode-full"
     elif has_github:
       mode_label = "GitHub Profile Analysis"
@@ -1833,9 +2194,12 @@ partial_improve = [m for m in matched_list if m.get("match_type") != "exact"]
 missing_detailed = gap_data.get("missing_with_severity", []) or []
 validated_cnt = int(fusion_stats.get("validated_count", 0) or 0)
 
-has_edu = bool(resume_analysis.get("education"))
-has_exp = bool(resume_analysis.get("experience"))
-has_proj = bool(resume_analysis.get("projects"))
+edu_list = resume_analysis.get("education") or []
+exp_list = resume_analysis.get("experience") or []
+proj_list = resume_analysis.get("projects") or []
+has_edu = bool(edu_list and edu_list[0] != "No education details detected")
+has_exp = bool(exp_list and exp_list[0] != "No experience details detected")
+has_proj = bool(proj_list and proj_list[0] != "No project details detected")
 has_sk = bool(parsed_skills)
 sections_present = sum([has_edu, has_exp, has_proj, has_sk]) if has_resumes else (1 if has_sk else 0)
 completeness_pct = int(round((sections_present / 4) * 100)) if has_resumes else (100 if has_sk else 0)
