@@ -1326,6 +1326,181 @@ def _clear_inputs():
     st.session_state[rk] = ""
 
 
+def _sync_builder_from_analysis(payload: dict, force: bool = False):
+  """Pre-fills the resume builder draft from the latest analysis results."""
+  rep = (payload or {}).get("mossga_report") or {}
+  ra = rep.get("resume_analysis") or {}
+  role_val = (payload or {}).get("target_role") or ""
+  skills_val = (payload or {}).get("parsed_skills") or []
+
+  edu = [e for e in (ra.get("education") or []) if e != "No education details detected"]
+  exp = [e for e in (ra.get("experience") or []) if e != "No experience details detected"]
+  proj = [p for p in (ra.get("projects") or []) if p != "No project details detected"]
+
+  if force or not st.session_state.rb_headline_val.strip():
+    if role_val and role_val != "General":
+      st.session_state.rb_headline_val = role_val
+  if force or not st.session_state.rb_edu_val.strip():
+    if edu:
+      st.session_state.rb_edu_val = "\n".join(edu)
+  if force or not st.session_state.rb_exp_val.strip():
+    if exp:
+      st.session_state.rb_exp_val = "\n".join(exp[:6])
+  if force or not st.session_state.rb_proj_val.strip():
+    if proj:
+      st.session_state.rb_proj_val = "\n".join(proj[:6])
+  if force or not st.session_state.rb_skills_val.strip():
+    if skills_val:
+      st.session_state.rb_skills_val = ", ".join(skills_val)
+
+  # Mirror into dialog widget keys so the popup shows freshly synced values
+  for src_key, dlg_key in [
+    ("rb_style_val", "dlg_rb_style"),
+    ("rb_name_val", "dlg_rb_name"),
+    ("rb_headline_val", "dlg_rb_headline"),
+    ("rb_contact_val", "dlg_rb_contact"),
+    ("rb_summary_val", "dlg_rb_summary"),
+    ("rb_edu_val", "dlg_rb_edu"),
+    ("rb_exp_val", "dlg_rb_exp"),
+    ("rb_proj_val", "dlg_rb_proj"),
+    ("rb_skills_val", "dlg_rb_skills"),
+  ]:
+    st.session_state[dlg_key] = st.session_state[src_key]
+
+
+def _save_dialog_and_switch():
+  """Callback executed before rerun so resume_mode_val updates cleanly before st.radio renders."""
+  mapping = [
+    ("dlg_rb_style", "rb_style_val"),
+    ("dlg_rb_name", "rb_name_val"),
+    ("dlg_rb_headline", "rb_headline_val"),
+    ("dlg_rb_contact", "rb_contact_val"),
+    ("dlg_rb_summary", "rb_summary_val"),
+    ("dlg_rb_edu", "rb_edu_val"),
+    ("dlg_rb_exp", "rb_exp_val"),
+    ("dlg_rb_proj", "rb_proj_val"),
+    ("dlg_rb_skills", "rb_skills_val"),
+  ]
+  for dlg_k, dst_k in mapping:
+    if dlg_k in st.session_state:
+      st.session_state[dst_k] = st.session_state[dlg_k]
+  st.session_state["resume_mode_val"] = "Create Resume Here"
+
+
+def _render_resume_builder_popup_body():
+  """Body of the Improve & Create Your Resume popup dialog."""
+  payload = st.session_state.analysis_payload or {}
+  rep = payload.get("mossga_report") or {}
+  fusion = rep.get("fusion_result") or {}
+  gh_only = (fusion.get("validation_summary") or {}).get("github_only") or []
+  missing_role = payload.get("missing_skills") or []
+  gap_missing = [m.get("skill", "") for m in ((rep.get("gap_analysis") or {}).get("missing_with_severity") or []) if m.get("skill")]
+
+  st.caption("Edit your extracted sections, add verified GitHub skills, pick a style, preview, and download your improved resume PDF.")
+
+  if gh_only or gap_missing or missing_role:
+    hint_parts = []
+    if gh_only:
+      gh_chips = "".join(f'<span class="skill-badge-amber">{html.escape(s)}</span>' for s in gh_only[:10])
+      hint_parts.append(f'<div style="margin-bottom:6px;"><b style="font-size:0.8rem; color:#92400e;">FOUND ON GITHUB (NOT YET IN RESUME):</b><br>{gh_chips}</div>')
+    combined_missing = list(dict.fromkeys([m for m in gap_missing + missing_role if m]))
+    if combined_missing:
+      ms_chips = "".join(f'<span class="skill-badge-red">{html.escape(s)}</span>' for s in combined_missing[:10])
+      hint_parts.append(f'<div><b style="font-size:0.8rem; color:#991b1b;">MISSING SKILLS TO WORK ON OR ADD (IF YOU KNOW THEM):</b><br>{ms_chips}</div>')
+    st.markdown(f'<div class="glass-card" style="padding:12px 14px; margin-bottom:10px;">{"".join(hint_parts)}</div>', unsafe_allow_html=True)
+
+  top_c1, top_c2, top_c3 = st.columns([1.8, 1.0, 1.0], gap="small")
+  with top_c1:
+    dlg_style = st.selectbox(
+      "Resume Style",
+      options=list(RESUME_STYLES.keys()),
+      key="dlg_rb_style",
+    )
+  with top_c2:
+    st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+    if st.button("Sync Analysis", key="dlg_btn_sync", use_container_width=True, type="secondary"):
+      _sync_builder_from_analysis(payload, force=True)
+      st.rerun()
+  with top_c3:
+    st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+    if st.button("Add GitHub Skills", key="dlg_btn_add_gh", use_container_width=True, type="secondary", disabled=not bool(gh_only)):
+      existing = [s.strip() for s in st.session_state.get("dlg_rb_skills", "").split(",") if s.strip()]
+      existing_low = {s.lower() for s in existing}
+      merged = existing + [s for s in gh_only if s.lower() not in existing_low]
+      st.session_state["dlg_rb_skills"] = ", ".join(merged)
+      st.rerun()
+
+  n_c, h_c = st.columns(2, gap="small")
+  with n_c:
+    dlg_name = st.text_input("Full Name", key="dlg_rb_name", placeholder="e.g. Suryansh Agrawal")
+  with h_c:
+    dlg_headline = st.text_input("Headline / Target Role", key="dlg_rb_headline", placeholder="e.g. Full Stack Developer")
+
+  dlg_contact = st.text_input("Email, City & Links", key="dlg_rb_contact", placeholder="email@example.com | City | LinkedIn / GitHub")
+  dlg_summary = st.text_area("Professional Summary", key="dlg_rb_summary", height=70, placeholder="2-3 crisp lines summarizing your strengths and role focus...")
+
+  e_c, p_c = st.columns(2, gap="small")
+  with e_c:
+    dlg_edu = st.text_area("Education", key="dlg_rb_edu", height=85, placeholder="Degree, University, Graduation Year, CGPA...")
+  with p_c:
+    dlg_exp = st.text_area("Experience / Internships", key="dlg_rb_exp", height=85, placeholder="Role, Company, Dates, and impact/tools...")
+
+  dlg_proj = st.text_area("Projects", key="dlg_rb_proj", height=85, placeholder="Project name, tech stack, and measurable outcome...")
+  dlg_skills = st.text_input("Skills in Resume (Comma-Separated)", key="dlg_rb_skills", placeholder="JavaScript, TypeScript, React, Node.js, Docker...")
+
+  # Save current edits back to main builder session state
+  st.session_state.rb_style_val = dlg_style
+  st.session_state.rb_name_val = dlg_name
+  st.session_state.rb_headline_val = dlg_headline
+  st.session_state.rb_contact_val = dlg_contact
+  st.session_state.rb_summary_val = dlg_summary
+  st.session_state.rb_edu_val = dlg_edu
+  st.session_state.rb_exp_val = dlg_exp
+  st.session_state.rb_proj_val = dlg_proj
+  st.session_state.rb_skills_val = dlg_skills
+
+  with st.expander("Live Styled Resume Preview", expanded=True):
+    st.markdown(
+      render_styled_resume_preview(
+        dlg_style, dlg_name, dlg_contact, dlg_headline, dlg_summary, dlg_edu, dlg_exp, dlg_proj, dlg_skills
+      ),
+      unsafe_allow_html=True,
+    )
+
+  btn_c1, btn_c2 = st.columns(2, gap="small")
+  with btn_c1:
+    improved_pdf = build_styled_resume_pdf_bytes(
+      dlg_style, dlg_name, dlg_contact, dlg_headline, dlg_summary, dlg_edu, dlg_exp, dlg_proj, dlg_skills
+    )
+    safe_fname = (dlg_name.strip() or "improved_resume").lower().replace(" ", "_")
+    st.download_button(
+      f"Download Improved PDF ({dlg_style})",
+      data=improved_pdf,
+      file_name=f"{safe_fname}_{dlg_style.lower().replace(' ', '_')}.pdf",
+      mime="application/pdf",
+      key="dlg_dl_improved_pdf",
+      use_container_width=True,
+    )
+  with btn_c2:
+    st.button(
+      "Save & Use in Builder",
+      key="dlg_btn_save_use",
+      type="primary",
+      use_container_width=True,
+      on_click=_save_dialog_and_switch,
+    )
+
+
+if hasattr(st, "dialog"):
+  @st.dialog("Improve & Create Your Resume", width="large")
+  def open_resume_builder_dialog():
+    _render_resume_builder_popup_body()
+else:
+  def open_resume_builder_dialog():
+    with st.expander("Improve & Create Your Resume", expanded=True):
+      _render_resume_builder_popup_body()
+
+
 # ---------------------------------------------------------------------------
 # Sidebar: Navigation, Try a Demo & Collapsed Advanced Settings
 # ---------------------------------------------------------------------------
@@ -2206,8 +2381,8 @@ completeness_pct = int(round((sections_present / 4) * 100)) if has_resumes else 
 
 tier_text, tier_pill = score_tier_badge(overall_match_score if sem_match else completeness_pct)
 
-# ── Report Bar + Optional Downloadable PDF & JSON Reports ─────────────────
-rh1, rh2, rh3 = st.columns([2.6, 1.0, 1.0], gap="small")
+# ── Report Bar + Improve Resume Popup + Downloadable Reports ─────────────
+rh1, rh_fix, rh2, rh3 = st.columns([2.05, 1.25, 1.0, 0.9], gap="small")
 with rh1:
   st.markdown(f"""
   <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0.4rem 0;">
@@ -2216,6 +2391,11 @@ with rh1:
     <span style="font-size:0.84rem; color:#4a4458;">· Estimated Level: <b style="color:#5e3d70;">{html.escape(level)}</b></span>
   </div>
   """, unsafe_allow_html=True)
+
+with rh_fix:
+  if st.button("Improve & Create Resume", key="btn_open_resume_popup_bar", type="primary", use_container_width=True):
+    _sync_builder_from_analysis(payload, force=False)
+    open_resume_builder_dialog()
 
 with rh2:
   pdf_lines = [
@@ -2400,6 +2580,11 @@ with tab1:
       if missing_skills:
         top_missing = "".join(f'<span class="skill-badge-red">{html.escape(s)}</span>' for s in missing_skills[:6])
         st.markdown(f'<div style="margin-top:8px;"><span style="font-size:0.78rem; font-weight:700; color:#991b1b;">MISSING ROLE SKILLS:</span><br>{top_missing}</div>', unsafe_allow_html=True)
+
+      st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+      if st.button("Create or Improve Your Resume Here", key="btn_open_resume_popup_chk", use_container_width=True, type="secondary"):
+        _sync_builder_from_analysis(payload, force=False)
+        open_resume_builder_dialog()
 
   if has_resumes and resume_analysis:
     st.markdown("### Extracted Resume Sections")
