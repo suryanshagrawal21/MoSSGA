@@ -966,31 +966,45 @@ def build_pdf_report_bytes(report_lines: list[str]) -> bytes:
 
 
 RESUME_STYLES = {
+  "Classic ATS": {
+    "accent_hex": "#111827",
+    "accent_rgb": (0.067, 0.094, 0.153),
+    "soft_bg": "#ffffff",
+    "badge_bg": "#f3f4f6",
+    "badge_fg": "#111827",
+    "desc": "Crisp single-column engineering resume: ALL-CAPS bold headers, solid black section rules, right-aligned dates & links, categorized skills.",
+  },
   "Modern Purple": {
     "accent_hex": "#735384",
     "accent_rgb": (0.451, 0.325, 0.518),
     "soft_bg": "#f7f3fc",
     "badge_bg": "#f1ecf7",
     "badge_fg": "#5e3d70",
-    "desc": "Plum accent header, soft skill pills, clean modern spacing.",
-  },
-  "Classic ATS": {
-    "accent_hex": "#1f2937",
-    "accent_rgb": (0.122, 0.161, 0.216),
-    "soft_bg": "#ffffff",
-    "badge_bg": "#f3f4f6",
-    "badge_fg": "#1f2937",
-    "desc": "Traditional recruiter-ready layout with crisp section rules.",
+    "desc": "Same structured ATS layout with a subtle plum accent header and soft skill pills.",
   },
   "Minimalist Executive": {
-    "accent_hex": "#2563eb",
-    "accent_rgb": (0.145, 0.388, 0.922),
+    "accent_hex": "#1e3a8a",
+    "accent_rgb": (0.118, 0.227, 0.541),
     "soft_bg": "#fbfcfe",
     "badge_bg": "#eff6ff",
-    "badge_fg": "#1e40af",
-    "desc": "Clean left accent strip with airy executive typography.",
+    "badge_fg": "#1e3a8a",
+    "desc": "Clean executive layout with a refined navy left accent and crisp dividers.",
   },
 }
+
+
+def _split_right_aligned(line: str) -> tuple[str, str]:
+  """Splits 'Left Title :: Right Date/Link' into (left, right)."""
+  if "::" in line:
+    left, right = line.split("::", 1)
+    return left.strip(), right.strip()
+  return line.strip(), ""
+
+
+def _estimate_pdf_width(text: str, font_size: float, is_bold: bool = False) -> float:
+  """Approximate Helvetica string width in PDF points for right-alignment."""
+  factor = 0.54 if is_bold else 0.49
+  return len(text) * font_size * factor
 
 
 def build_resume_text_from_builder(
@@ -1002,22 +1016,27 @@ def build_resume_text_from_builder(
   experience: str,
   projects: str,
   skills: str,
+  links: str = "",
+  certifications: str = "",
+  languages: str = "",
 ) -> str:
   """Combines builder fields into structured ATS-readable plain text for MoSSGA extraction."""
   sections = []
-  header_parts = [p.strip() for p in (name, headline, contact) if p and p.strip()]
+  header_parts = [p.strip() for p in (name, headline, contact, links) if p and p.strip()]
   if header_parts:
     sections.append("\n".join(header_parts))
-  if summary.strip():
-    sections.append(f"Summary\n{summary.strip()}")
-  if education.strip():
-    sections.append(f"Education\n{education.strip()}")
-  if experience.strip():
-    sections.append(f"Experience\n{experience.strip()}")
-  if projects.strip():
-    sections.append(f"Projects\n{projects.strip()}")
-  if skills.strip():
-    sections.append(f"Skills\n{skills.strip()}")
+  for sec_name, body in [
+    ("Summary", summary),
+    ("Education", education),
+    ("Experience", experience),
+    ("Projects", projects),
+    ("Technical Skills", skills),
+    ("Certifications", certifications),
+    ("Languages", languages),
+  ]:
+    if body and body.strip():
+      clean_body = body.replace("::", "|").strip()
+      sections.append(f"{sec_name}\n{clean_body}")
   return "\n\n".join(sections)
 
 
@@ -1031,71 +1050,128 @@ def render_styled_resume_preview(
   experience: str,
   projects: str,
   skills: str,
+  links: str = "",
+  certifications: str = "",
+  languages: str = "",
 ) -> str:
-  """Renders an HTML preview card styled according to the user's chosen template."""
-  cfg = RESUME_STYLES.get(style_name, RESUME_STYLES["Modern Purple"])
+  """Renders an HTML resume preview closely matching the crisp single-column ATS engineering style."""
+  cfg = RESUME_STYLES.get(style_name, RESUME_STYLES["Classic ATS"])
   accent = cfg["accent_hex"]
   bg = cfg["soft_bg"]
+  is_classic = style_name == "Classic ATS"
 
-  header_style = (
-    f"background:{bg}; border-top:5px solid {accent}; padding:16px 18px; border-radius:10px;"
-    if style_name == "Modern Purple"
-    else (
-      f"border-bottom:2px solid {accent}; padding:10px 4px 12px 4px;"
-      if style_name == "Classic ATS"
-      else f"border-left:5px solid {accent}; padding:8px 14px; background:{bg};"
-    )
-  )
+  if is_classic:
+    header_style = "padding:0 0 6px 0;"
+    rule_css = "border-bottom:1.5px solid #111827;"
+  elif style_name == "Modern Purple":
+    header_style = f"background:{bg}; border-top:4px solid {accent}; padding:12px 14px; border-radius:6px; margin-bottom:4px;"
+    rule_css = f"border-bottom:1.4px solid {accent};"
+  else:
+    header_style = f"border-left:4px solid {accent}; padding:4px 0 6px 12px; background:{bg};"
+    rule_css = f"border-bottom:1.3px solid {accent};"
 
-  def _sec_html(title: str, body: str) -> str:
-    if not body.strip():
-      return ""
-    lines_html = "".join(
-      f"<div style='margin:3px 0; color:#363042; font-size:0.84rem;'>{html.escape(ln.strip())}</div>"
-      for ln in body.strip().splitlines() if ln.strip()
-    )
+  def _sec_head(title: str) -> str:
     return (
-      f"<div style='margin-top:12px;'>"
-      f"  <div style='font-size:0.78rem; font-weight:800; color:{accent}; text-transform:uppercase; "
-      f"  letter-spacing:0.07em; border-bottom:1px solid #e6dff0; padding-bottom:3px; margin-bottom:5px;'>{html.escape(title)}</div>"
-      f"  {lines_html}"
-      f"</div>"
+      f"<div style='font-size:0.78rem; font-weight:800; color:{accent}; text-transform:uppercase; "
+      f"letter-spacing:0.04em; {rule_css} padding-bottom:2px; margin:11px 0 5px 0;'>{html.escape(title)}</div>"
     )
+
+  def _render_entries(body: str) -> str:
+    if not body or not body.strip():
+      return ""
+    out = []
+    for raw in body.strip().splitlines():
+      ln = raw.strip()
+      if not ln:
+        continue
+      if ln.startswith(("- ", "• ", "* ")):
+        txt = ln[2:].strip()
+        out.append(
+          f"<div style='display:flex; gap:6px; margin:2px 0 2px 10px; font-size:0.79rem; color:#1f2937; line-height:1.38;'>"
+          f"<span>•</span><span>{html.escape(txt)}</span></div>"
+        )
+      elif ln.lower().startswith("tech:"):
+        out.append(
+          f"<div style='font-size:0.76rem; font-style:italic; color:#374151; margin:1px 0 3px 0;'>"
+          f"{html.escape(ln[5:].strip())}</div>"
+        )
+      else:
+        left, right = _split_right_aligned(ln)
+        if right:
+          right_style = "text-decoration:underline;" if any(k in right.lower() for k in ("github", "demo", "link", "http", "portfolio")) else "font-style:italic;"
+          out.append(
+            f"<div style='display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin-top:5px;'>"
+            f"  <span style='font-size:0.81rem; font-weight:700; color:#111827;'>{html.escape(left)}</span>"
+            f"  <span style='font-size:0.77rem; color:#111827; white-space:nowrap; {right_style}'>{html.escape(right)}</span>"
+            f"</div>"
+          )
+        else:
+          out.append(
+            f"<div style='font-size:0.8rem; color:#1f2937; margin:2px 0; line-height:1.4;'>{html.escape(left)}</div>"
+          )
+    return "".join(out)
+
+  def _sec_block(title: str, body: str, plain_paragraph: bool = False) -> str:
+    if not body or not body.strip():
+      return ""
+    if plain_paragraph:
+      inner = f"<div style='font-size:0.79rem; color:#1f2937; line-height:1.42;'>{html.escape(body.strip())}</div>"
+    else:
+      inner = _render_entries(body)
+    return f"{_sec_head(title)}{inner}"
 
   skills_html = ""
-  if skills.strip():
-    skill_items = [s.strip() for s in skills.split(",") if s.strip()]
-    if style_name == "Classic ATS":
-      skills_inner = f"<div style='font-size:0.84rem; color:#1f2937;'>{html.escape(', '.join(skill_items))}</div>"
+  if skills and skills.strip():
+    skill_lines = [s.strip() for s in skills.strip().splitlines() if s.strip()]
+    has_categories = any(":" in sl for sl in skill_lines)
+    if has_categories or is_classic:
+      parts = []
+      for sl in skill_lines:
+        if ":" in sl:
+          cat, vals = sl.split(":", 1)
+          parts.append(
+            f"<div style='font-size:0.79rem; color:#1f2937; margin:2px 0; line-height:1.38;'>"
+            f"<b style='color:#111827;'>{html.escape(cat.strip())}:</b> {html.escape(vals.strip())}</div>"
+          )
+        else:
+          parts.append(
+            f"<div style='font-size:0.79rem; color:#1f2937; margin:2px 0; line-height:1.38;'>{html.escape(sl)}</div>"
+          )
+      skills_html = f"{_sec_head('Technical Skills')}{''.join(parts)}"
     else:
-      skills_inner = "".join(
+      pills = "".join(
         f"<span style='display:inline-block; background:{cfg['badge_bg']}; color:{cfg['badge_fg']}; "
-        f"padding:2px 9px; border-radius:999px; font-size:0.76rem; font-weight:600; margin:2px;'>{html.escape(s)}</span>"
-        for s in skill_items
+        f"padding:2px 8px; border-radius:999px; font-size:0.74rem; font-weight:600; margin:2px;'>{html.escape(s.strip())}</span>"
+        for s in skills.split(",") if s.strip()
       )
-    skills_html = (
-      f"<div style='margin-top:12px;'>"
-      f"  <div style='font-size:0.78rem; font-weight:800; color:{accent}; text-transform:uppercase; "
-      f"  letter-spacing:0.07em; border-bottom:1px solid #e6dff0; padding-bottom:3px; margin-bottom:5px;'>Skills</div>"
-      f"  {skills_inner}"
-      f"</div>"
-    )
+      skills_html = f"{_sec_head('Technical Skills')}{pills}"
 
-  disp_name = html.escape(name.strip() or "Your Name")
-  disp_head = f"<div style='font-size:0.9rem; font-weight:600; color:{accent}; margin-top:2px;'>{html.escape(headline.strip())}</div>" if headline.strip() else ""
-  disp_contact = f"<div style='font-size:0.78rem; color:#5b5568; margin-top:3px;'>{html.escape(contact.strip())}</div>" if contact.strip() else ""
+  disp_name = html.escape((name.strip() or "YOUR NAME").upper())
+  disp_head = f"<div style='font-size:0.84rem; font-weight:600; color:#1f2937; margin-top:2px;'>{html.escape(headline.strip())}</div>" if headline.strip() else ""
+  disp_contact = f"<div style='font-size:0.78rem; color:#374151; margin-top:1px;'>{html.escape(contact.strip())}</div>" if contact.strip() else ""
+  disp_links = ""
+  if links and links.strip():
+    link_parts = [p.strip() for p in links.split("|") if p.strip()]
+    joined_links = " &nbsp;|&nbsp; ".join(
+      f"<span style='text-decoration:underline; color:{accent}; font-weight:600;'>{html.escape(p)}</span>"
+      for p in link_parts
+    )
+    disp_links = f"<div style='font-size:0.77rem; margin-top:2px;'>{joined_links}</div>"
 
   return (
-    f"<div style='background:#ffffff; border:1px solid #dfd6ec; border-radius:12px; padding:18px 20px; box-shadow:0 2px 8px rgba(0,0,0,0.04);'>"
+    f"<div style='background:#ffffff; border:1px solid #d1d5db; border-radius:6px; padding:22px 26px; "
+    f"font-family:Georgia, \"Times New Roman\", Inter, sans-serif; color:#111827; box-shadow:0 2px 10px rgba(0,0,0,0.05);'>"
     f"  <div style='{header_style}'>"
-    f"    <div style='font-size:1.25rem; font-weight:800; color:#1a1523;'>{disp_name}</div>"
-    f"    {disp_head}{disp_contact}"
+    f"    <div style='font-size:1.45rem; font-weight:800; letter-spacing:0.03em; color:{accent}; line-height:1.15;'>{disp_name}</div>"
+    f"    {disp_head}{disp_contact}{disp_links}"
     f"  </div>"
-    f"  {_sec_html('Summary', summary)}"
-    f"  {_sec_html('Education', education)}"
-    f"  {_sec_html('Experience', experience)}"
-    f"  {_sec_html('Projects', projects)}"
+    f"  {_sec_block('Summary', summary, plain_paragraph=True)}"
+    f"  {_sec_block('Education', education)}"
+    f"  {_sec_block('Experience', experience)}"
+    f"  {_sec_block('Projects', projects)}"
     f"  {skills_html}"
+    f"  {_sec_block('Certifications', certifications)}"
+    f"  {_sec_block('Languages', languages, plain_paragraph=True)}"
     f"</div>"
   )
 
@@ -1110,68 +1186,164 @@ def build_styled_resume_pdf_bytes(
   experience: str,
   projects: str,
   skills: str,
+  links: str = "",
+  certifications: str = "",
+  languages: str = "",
 ) -> bytes:
-  """Builds a styled pure-Python PDF resume reflecting the chosen template."""
-  cfg = RESUME_STYLES.get(style_name, RESUME_STYLES["Modern Purple"])
+  """Builds a crisp single-column ATS PDF resume matching the user's reference style."""
+  cfg = RESUME_STYLES.get(style_name, RESUME_STYLES["Classic ATS"])
   r, g, b = cfg["accent_rgb"]
+  dark = (0.067, 0.094, 0.153)
+  muted = (0.22, 0.24, 0.29)
+  left_x = 40
+  right_x = 572
 
-  # Build draw instructions as tuples: (kind, text, font, size, color_rgb)
+  # Command tuples: (kind, payload)
   items: list[tuple] = []
-  items.append(("text", (name.strip() or "Candidate Resume"), "/F2", 18, (0.10, 0.08, 0.14)))
+  items.append(("text", (name.strip() or "YOUR NAME").upper(), "/F2", 18, (r, g, b), left_x, 21))
   if headline.strip():
-    items.append(("text", headline.strip(), "/F2", 11, (r, g, b)))
+    items.append(("text", headline.strip(), "/F1", 9.5, dark, left_x, 12.5))
   if contact.strip():
-    items.append(("text", contact.strip(), "/F1", 9, (0.36, 0.33, 0.41)))
-  items.append(("rule", "", "", 0, (r, g, b)))
+    items.append(("text", contact.strip(), "/F1", 9, muted, left_x, 12))
+  if links and links.strip():
+    items.append(("underline_text", links.strip(), "/F1", 8.8, (r, g, b), left_x, 12))
+  items.append(("spacer", 4))
 
-  for sec_title, sec_body in [
-    ("SUMMARY", summary),
+  def _add_sec_header(title: str):
+    items.append(("spacer", 6))
+    items.append(("text", title.upper(), "/F2", 9.8, (r, g, b), left_x, 11.5))
+    items.append(("rule", (r, g, b), 1.0))
+
+  if summary and summary.strip():
+    _add_sec_header("SUMMARY")
+    for wline in textwrap.wrap(summary.strip(), width=98, break_long_words=True):
+      items.append(("text", wline, "/F1", 9.0, dark, left_x, 11.5))
+
+  for sec_title, body in [
     ("EDUCATION", education),
     ("EXPERIENCE", experience),
     ("PROJECTS", projects),
-    ("SKILLS", skills),
   ]:
-    if sec_body.strip():
-      items.append(("spacer", "", "", 6, (0, 0, 0)))
-      items.append(("text", sec_title, "/F2", 10, (r, g, b)))
-      items.append(("thin_rule", "", "", 0, (0.85, 0.82, 0.90)))
-      for raw_ln in sec_body.strip().splitlines():
-        raw_ln = raw_ln.strip()
-        if not raw_ln:
+    if body and body.strip():
+      _add_sec_header(sec_title)
+      for raw in body.strip().splitlines():
+        ln = raw.strip()
+        if not ln:
           continue
-        for wline in textwrap.wrap(raw_ln, width=86, break_long_words=True):
-          items.append(("text", wline, "/F1", 10, (0.15, 0.13, 0.20)))
+        if ln.startswith(("- ", "• ", "* ")):
+          bullet_txt = ln[2:].strip()
+          wrapped = textwrap.wrap(bullet_txt, width=92, break_long_words=True) or [""]
+          for i, wl in enumerate(wrapped):
+            prefix = "- " if i == 0 else "  "
+            items.append(("text", f"{prefix}{wl}", "/F1", 8.8, dark, left_x + 8, 11.2))
+        elif ln.lower().startswith("tech:"):
+          tech_txt = ln[5:].strip()
+          for wl in textwrap.wrap(tech_txt, width=96, break_long_words=True):
+            items.append(("text", wl, "/F3", 8.4, muted, left_x, 10.6))
+        else:
+          left_part, right_part = _split_right_aligned(ln)
+          if right_part:
+            items.append(("row", left_part, right_part, 9.0, dark, 11.5))
+          else:
+            for wl in textwrap.wrap(left_part, width=95, break_long_words=True):
+              items.append(("text", wl, "/F1", 8.9, dark, left_x, 11.2))
 
-  # Paginate onto Letter pages (612 x 792)
+  if skills and skills.strip():
+    _add_sec_header("TECHNICAL SKILLS")
+    for raw in skills.strip().splitlines():
+      ln = raw.strip()
+      if not ln:
+        continue
+      if ":" in ln:
+        cat, vals = ln.split(":", 1)
+        items.append(("cat_row", f"{cat.strip()}:", f" {vals.strip()}", 8.8, dark, 11.3))
+      else:
+        for wl in textwrap.wrap(ln, width=96, break_long_words=True):
+          items.append(("text", wl, "/F1", 8.8, dark, left_x, 11.3))
+
+  if certifications and certifications.strip():
+    _add_sec_header("CERTIFICATIONS")
+    for raw in certifications.strip().splitlines():
+      ln = raw.strip()
+      if not ln:
+        continue
+      if ln.startswith(("- ", "• ", "* ")):
+        ln = ln[2:].strip()
+      wrapped = textwrap.wrap(ln, width=92, break_long_words=True) or [""]
+      for i, wl in enumerate(wrapped):
+        prefix = "- " if i == 0 else "  "
+        items.append(("text", f"{prefix}{wl}", "/F1", 8.8, dark, left_x + 8, 11.2))
+
+  if languages and languages.strip():
+    _add_sec_header("LANGUAGES")
+    for wl in textwrap.wrap(languages.strip(), width=96, break_long_words=True):
+      items.append(("text", wl, "/F1", 8.9, dark, left_x, 11.3))
+
+  # Render to PDF pages (Letter: 612 x 792)
   pages_cmds: list[list[str]] = []
   cur_cmds: list[str] = []
-  y = 748
+  y = 752
 
   def _flush_page():
     nonlocal cur_cmds, y
     if style_name == "Modern Purple":
-      cur_cmds.insert(0, f"{r:.3f} {g:.3f} {b:.3f} rg 0 780 612 12 re f")
+      cur_cmds.insert(0, f"{r:.3f} {g:.3f} {b:.3f} rg 0 782 612 10 re f")
     elif style_name == "Minimalist Executive":
-      cur_cmds.insert(0, f"{r:.3f} {g:.3f} {b:.3f} rg 28 36 4 720 re f")
+      cur_cmds.insert(0, f"{r:.3f} {g:.3f} {b:.3f} rg 22 30 4 732 re f")
     pages_cmds.append(cur_cmds)
     cur_cmds = []
-    y = 748
+    y = 752
 
-  for kind, txt, font, sz, col in items:
-    if y < 60:
+  for item in items:
+    kind = item[0]
+    if y < 44:
       _flush_page()
     if kind == "spacer":
-      y -= int(sz)
+      y -= item[1]
     elif kind == "rule":
-      cur_cmds.append(f"{col[0]:.3f} {col[1]:.3f} {col[2]:.3f} RG 1.5 w 48 {y} m 564 {y} l S")
-      y -= 14
-    elif kind == "thin_rule":
-      cur_cmds.append(f"{col[0]:.3f} {col[1]:.3f} {col[2]:.3f} RG 0.6 w 48 {y + 3} m 564 {y + 3} l S")
-      y -= 10
+      col, width = item[1], item[2]
+      cur_cmds.append(f"{col[0]:.3f} {col[1]:.3f} {col[2]:.3f} RG {width:.2f} w {left_x} {y + 3} m {right_x} {y + 3} l S")
+      y -= 8
     elif kind == "text":
+      _, txt, font, sz, col, x_pos, lh = item
       esc = _pdf_escape(txt)
-      cur_cmds.append(f"BT {font} {sz} Tf {col[0]:.3f} {col[1]:.3f} {col[2]:.3f} rg 48 {y} Td ({esc}) Tj ET")
-      y -= int(sz * 1.45)
+      cur_cmds.append(f"BT {font} {sz:.1f} Tf {col[0]:.3f} {col[1]:.3f} {col[2]:.3f} rg {x_pos} {y} Td ({esc}) Tj ET")
+      y -= lh
+    elif kind == "underline_text":
+      _, txt, font, sz, col, x_pos, lh = item
+      esc = _pdf_escape(txt)
+      w_est = min(right_x - x_pos, _estimate_pdf_width(txt, sz, is_bold=False))
+      cur_cmds.append(f"BT {font} {sz:.1f} Tf {col[0]:.3f} {col[1]:.3f} {col[2]:.3f} rg {x_pos} {y} Td ({esc}) Tj ET")
+      cur_cmds.append(f"{col[0]:.3f} {col[1]:.3f} {col[2]:.3f} RG 0.5 w {x_pos} {y - 1.5} m {x_pos + w_est:.1f} {y - 1.5} l S")
+      y -= lh
+    elif kind == "row":
+      _, ltxt, rtxt, sz, col, lh = item
+      lesc = _pdf_escape(ltxt)
+      resc = _pdf_escape(rtxt)
+      r_width = _estimate_pdf_width(rtxt, sz - 0.5, is_bold=False)
+      rx = max(left_x + 220, right_x - r_width)
+      cur_cmds.append(f"BT /F2 {sz:.1f} Tf {col[0]:.3f} {col[1]:.3f} {col[2]:.3f} rg {left_x} {y} Td ({lesc}) Tj ET")
+      cur_cmds.append(f"BT /F1 {sz - 0.5:.1f} Tf {col[0]:.3f} {col[1]:.3f} {col[2]:.3f} rg {rx:.1f} {y} Td ({resc}) Tj ET")
+      y -= lh
+    elif kind == "cat_row":
+      _, ctxt, vtxt, sz, col, lh = item
+      full_line = f"{ctxt}{vtxt}"
+      wrapped = textwrap.wrap(full_line, width=96, break_long_words=True) or [full_line]
+      first = wrapped[0]
+      if first.startswith(ctxt):
+        rest = first[len(ctxt):]
+        cesc = _pdf_escape(ctxt)
+        resc = _pdf_escape(rest)
+        cur_cmds.append(
+          f"BT {col[0]:.3f} {col[1]:.3f} {col[2]:.3f} rg {left_x} {y} Td "
+          f"/F2 {sz:.1f} Tf ({cesc}) Tj /F1 {sz:.1f} Tf ({resc}) Tj ET"
+        )
+      else:
+        cur_cmds.append(f"BT /F1 {sz:.1f} Tf {col[0]:.3f} {col[1]:.3f} {col[2]:.3f} rg {left_x} {y} Td ({_pdf_escape(first)}) Tj ET")
+      y -= lh
+      for cont in wrapped[1:]:
+        cur_cmds.append(f"BT /F1 {sz:.1f} Tf {col[0]:.3f} {col[1]:.3f} {col[2]:.3f} rg {left_x} {y} Td ({_pdf_escape(cont)}) Tj ET")
+        y -= lh
 
   if cur_cmds or not pages_cmds:
     _flush_page()
@@ -1181,9 +1353,10 @@ def build_styled_resume_pdf_bytes(
     b"",
     b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
     b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n",
+    b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>\nendobj\n",
   ]
   page_ids = []
-  next_id = 5
+  next_id = 6
   for p_cmds in pages_cmds:
     stream_bytes = "\n".join(p_cmds).encode("latin-1")
     cid, pid = next_id, next_id + 1
@@ -1195,7 +1368,7 @@ def build_styled_resume_pdf_bytes(
     )
     objects.append(
       f"{pid} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-      f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {cid} 0 R >>\nendobj\n".encode("latin-1")
+      f"/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents {cid} 0 R >>\nendobj\n".encode("latin-1")
     )
     page_ids.append(pid)
 
@@ -1267,15 +1440,18 @@ ROLE_OPTIONS = ["(Optional — Search or Select Role)"] + [r.title() for r in RO
 DEFAULTS = {
   "active_nav": "Skill Analyzer",
   "resume_mode_val": "Upload Self-Made Resume",
-  "rb_style_val": "Modern Purple",
+  "rb_style_val": "Classic ATS",
   "rb_name_val": "",
   "rb_contact_val": "",
+  "rb_links_val": "",
   "rb_headline_val": "",
   "rb_summary_val": "",
   "rb_edu_val": "",
   "rb_exp_val": "",
   "rb_proj_val": "",
   "rb_skills_val": "",
+  "rb_certs_val": "",
+  "rb_langs_val": "",
   "role_select_val": "(Optional — Search or Select Role)",
   "prev_role_select_val": "(Optional — Search or Select Role)",
   "target_role_val": "",
@@ -1299,14 +1475,46 @@ def _reset_advanced_settings():
 
 
 def _fill_example_resume_builder():
-  st.session_state.rb_name_val = "Aarav Sharma"
-  st.session_state.rb_headline_val = "Machine Learning Engineer"
-  st.session_state.rb_contact_val = "aarav.sharma@example.com | Bengaluru, India | github.com/suryanshagrawal21"
-  st.session_state.rb_summary_val = "Final-year B.Tech Computer Science student focused on NLP, machine learning pipelines, and containerized backend APIs."
-  st.session_state.rb_edu_val = "B.Tech in Computer Science & Engineering, ABC Institute of Technology (2022 - 2026) | CGPA: 8.7/10"
-  st.session_state.rb_exp_val = "ML Engineer Intern at TechCorp (May 2025 - Aug 2025): Built Python, PyTorch, and Scikit-learn pipelines deployed via Docker."
-  st.session_state.rb_proj_val = "MoSSGA Skill Gap System: Developed a semantic resume & GitHub analyzer using Python, Sentence-BERT, spaCy, NetworkX, and SQL."
-  st.session_state.rb_skills_val = "Python, PyTorch, Scikit-learn, SQL, Docker, Git, NLP, Machine Learning"
+  st.session_state.rb_style_val = "Classic ATS"
+  st.session_state.rb_name_val = "SURYANSH AGRAWAL"
+  st.session_state.rb_headline_val = "Computer Science Undergraduate | Full-Stack Development, Machine Learning & Generative AI"
+  st.session_state.rb_contact_val = "Ghaziabad, India | suryanshagrawal54@gmail.com | 8602875863"
+  st.session_state.rb_links_val = "GitHub | LinkedIn | Portfolio"
+  st.session_state.rb_summary_val = (
+    "Computer Science undergraduate who builds, deploys and debugs full-stack, database-backed and AI-powered "
+    "applications in Python and JavaScript, from REST APIs and dashboards to machine learning pipelines."
+  )
+  st.session_state.rb_edu_val = (
+    "SRM Institute of Science and Technology — B.Tech, Computer Science and Engineering | CGPA: 8.99/10 :: Aug 2023 - 2027\n"
+    "Maharishi Vidya Mandir, Chhatarpur — Class X (CBSE) 68.66% | Class XII (CBSE) 77.4% :: 2020 & 2022"
+  )
+  st.session_state.rb_exp_val = (
+    "Web Full Stack Developer Virtual Internship — AICTE, EduSkills | Remote :: Apr 2025 - Jun 2025\n"
+    "- Completed a structured 10-week internship independently, building and shipping web features end-to-end.\n"
+    "Frontend Development Intern — CollegePur :: 1 Month\n"
+    "- Worked on an existing Next.js/React codebase, diagnosing and fixing routing, navigation and 404 issues."
+  )
+  st.session_state.rb_proj_val = (
+    "MoSSGA — AI/ML Application :: GitHub\n"
+    "Tech: Python, SBERT, Knowledge Graphs, XGBoost, Random Forest, FastAPI, React\n"
+    "- Built a Python machine learning pipeline combining SBERT sentence embeddings and knowledge graphs with XGBoost.\n"
+    "- Exposed the models through FastAPI REST endpoints consumed by a React frontend.\n"
+    "CustomerPulse-AI — Customer Analytics Dashboard :: Live Demo | GitHub\n"
+    "Tech: React.js, Vite, Tailwind CSS, Node.js, Express.js, Gemini API, Recharts\n"
+    "- Built a full-stack dashboard with reusable React components and Node.js/Express REST APIs deployed on Vercel."
+  )
+  st.session_state.rb_skills_val = (
+    "Languages: Python, JavaScript, C++, SQL\n"
+    "Web & Backend: HTML5, CSS3, React.js, Next.js, Node.js, Express.js, FastAPI, REST APIs, Tailwind CSS\n"
+    "Databases: MySQL, MongoDB\n"
+    "Machine Learning & Data: Pandas, Scikit-learn, XGBoost, Random Forest, NLP (SBERT), Streamlit\n"
+    "Cloud & Tools: Git, GitHub, Docker, Postman, Vercel, Render"
+  )
+  st.session_state.rb_certs_val = (
+    "- Technology Job Simulation — Deloitte (Dec 2025)\n"
+    "- Oracle Cloud Infrastructure Certified Generative AI Professional — Oracle University (Oct 2025)"
+  )
+  st.session_state.rb_langs_val = "English — Professional Working Proficiency | Hindi — Native Proficiency"
 
 
 def _load_demo(role_select: str, custom_role: str, skills: str, github_user: str, jd: str):
@@ -1322,7 +1530,11 @@ def _load_demo(role_select: str, custom_role: str, skills: str, github_user: str
 
 def _clear_inputs():
   _load_demo("(Optional — Search or Select Role)", "", "", "", "")
-  for rk in ("rb_name_val", "rb_contact_val", "rb_headline_val", "rb_summary_val", "rb_edu_val", "rb_exp_val", "rb_proj_val", "rb_skills_val"):
+  for rk in (
+    "rb_name_val", "rb_contact_val", "rb_links_val", "rb_headline_val",
+    "rb_summary_val", "rb_edu_val", "rb_exp_val", "rb_proj_val",
+    "rb_skills_val", "rb_certs_val", "rb_langs_val",
+  ):
     st.session_state[rk] = ""
 
 
@@ -1351,7 +1563,7 @@ def _sync_builder_from_analysis(payload: dict, force: bool = False):
       st.session_state.rb_proj_val = "\n".join(proj[:6])
   if force or not st.session_state.rb_skills_val.strip():
     if skills_val:
-      st.session_state.rb_skills_val = ", ".join(skills_val)
+      st.session_state.rb_skills_val = f"Technical Skills: {', '.join(skills_val)}"
 
   # Mirror into dialog widget keys so the popup shows freshly synced values
   for src_key, dlg_key in [
@@ -1359,11 +1571,14 @@ def _sync_builder_from_analysis(payload: dict, force: bool = False):
     ("rb_name_val", "dlg_rb_name"),
     ("rb_headline_val", "dlg_rb_headline"),
     ("rb_contact_val", "dlg_rb_contact"),
+    ("rb_links_val", "dlg_rb_links"),
     ("rb_summary_val", "dlg_rb_summary"),
     ("rb_edu_val", "dlg_rb_edu"),
     ("rb_exp_val", "dlg_rb_exp"),
     ("rb_proj_val", "dlg_rb_proj"),
     ("rb_skills_val", "dlg_rb_skills"),
+    ("rb_certs_val", "dlg_rb_certs"),
+    ("rb_langs_val", "dlg_rb_langs"),
   ]:
     st.session_state[dlg_key] = st.session_state[src_key]
 
@@ -1375,11 +1590,14 @@ def _save_dialog_and_switch():
     ("dlg_rb_name", "rb_name_val"),
     ("dlg_rb_headline", "rb_headline_val"),
     ("dlg_rb_contact", "rb_contact_val"),
+    ("dlg_rb_links", "rb_links_val"),
     ("dlg_rb_summary", "rb_summary_val"),
     ("dlg_rb_edu", "rb_edu_val"),
     ("dlg_rb_exp", "rb_exp_val"),
     ("dlg_rb_proj", "rb_proj_val"),
     ("dlg_rb_skills", "rb_skills_val"),
+    ("dlg_rb_certs", "rb_certs_val"),
+    ("dlg_rb_langs", "rb_langs_val"),
   ]
   for dlg_k, dst_k in mapping:
     if dlg_k in st.session_state:
@@ -1396,7 +1614,7 @@ def _render_resume_builder_popup_body():
   missing_role = payload.get("missing_skills") or []
   gap_missing = [m.get("skill", "") for m in ((rep.get("gap_analysis") or {}).get("missing_with_severity") or []) if m.get("skill")]
 
-  st.caption("Edit your extracted sections, add verified GitHub skills, pick a style, preview, and download your improved resume PDF.")
+  st.caption("Use `::` to right-align dates or links (e.g. `SRM Institute :: Aug 2023 - 2027`), `- ` for bullets, `Tech:` for italic stacks, and `Category: skills` for Technical Skills.")
 
   if gh_only or gap_missing or missing_role:
     hint_parts = []
@@ -1424,45 +1642,62 @@ def _render_resume_builder_popup_body():
   with top_c3:
     st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
     if st.button("Add GitHub Skills", key="dlg_btn_add_gh", use_container_width=True, type="secondary", disabled=not bool(gh_only)):
-      existing = [s.strip() for s in st.session_state.get("dlg_rb_skills", "").split(",") if s.strip()]
-      existing_low = {s.lower() for s in existing}
-      merged = existing + [s for s in gh_only if s.lower() not in existing_low]
-      st.session_state["dlg_rb_skills"] = ", ".join(merged)
+      existing_txt = st.session_state.get("dlg_rb_skills", "")
+      existing_low = existing_txt.lower()
+      new_items = [s for s in gh_only if s.lower() not in existing_low]
+      if new_items:
+        sep = "\n" if (existing_txt.strip() and ":" in existing_txt) else (", " if existing_txt.strip() else "")
+        addition = f"From GitHub: {', '.join(new_items)}" if sep == "\n" else ", ".join(new_items)
+        st.session_state["dlg_rb_skills"] = f"{existing_txt.strip()}{sep}{addition}"
       st.rerun()
 
   n_c, h_c = st.columns(2, gap="small")
   with n_c:
-    dlg_name = st.text_input("Full Name", key="dlg_rb_name", placeholder="e.g. Suryansh Agrawal")
+    dlg_name = st.text_input("Full Name", key="dlg_rb_name", placeholder="e.g. SURYANSH AGRAWAL")
   with h_c:
-    dlg_headline = st.text_input("Headline / Target Role", key="dlg_rb_headline", placeholder="e.g. Full Stack Developer")
+    dlg_headline = st.text_input("Headline / Subtitle", key="dlg_rb_headline", placeholder="Computer Science Undergraduate | Full-Stack & ML")
 
-  dlg_contact = st.text_input("Email, City & Links", key="dlg_rb_contact", placeholder="email@example.com | City | LinkedIn / GitHub")
-  dlg_summary = st.text_area("Professional Summary", key="dlg_rb_summary", height=70, placeholder="2-3 crisp lines summarizing your strengths and role focus...")
+  c_c, l_c = st.columns(2, gap="small")
+  with c_c:
+    dlg_contact = st.text_input("Location | Email | Phone", key="dlg_rb_contact", placeholder="City, India | email@example.com | 9876543210")
+  with l_c:
+    dlg_links = st.text_input("Profile Links", key="dlg_rb_links", placeholder="GitHub | LinkedIn | Portfolio")
+
+  dlg_summary = st.text_area("Summary", key="dlg_rb_summary", height=70, placeholder="2-3 crisp lines summarizing your strengths and role focus...")
 
   e_c, p_c = st.columns(2, gap="small")
   with e_c:
-    dlg_edu = st.text_area("Education", key="dlg_rb_edu", height=85, placeholder="Degree, University, Graduation Year, CGPA...")
+    dlg_edu = st.text_area("Education", key="dlg_rb_edu", height=85, placeholder="University — Degree | CGPA :: Aug 2023 - 2027")
   with p_c:
-    dlg_exp = st.text_area("Experience / Internships", key="dlg_rb_exp", height=85, placeholder="Role, Company, Dates, and impact/tools...")
+    dlg_exp = st.text_area("Experience / Internships", key="dlg_rb_exp", height=85, placeholder="Role — Company :: Apr 2025 - Jun 2025\n- Bullet point")
 
-  dlg_proj = st.text_area("Projects", key="dlg_rb_proj", height=85, placeholder="Project name, tech stack, and measurable outcome...")
-  dlg_skills = st.text_input("Skills in Resume (Comma-Separated)", key="dlg_rb_skills", placeholder="JavaScript, TypeScript, React, Node.js, Docker...")
+  dlg_proj = st.text_area("Projects", key="dlg_rb_proj", height=95, placeholder="Project Name — Subtitle :: Live Demo | GitHub\nTech: React, Node.js\n- Bullet point")
+  dlg_skills = st.text_area("Technical Skills (one category per line or comma-separated)", key="dlg_rb_skills", height=95, placeholder="Languages: Python, JavaScript, C++, SQL\nWeb & Backend: React.js, Node.js, FastAPI")
 
-  # Save current edits back to main builder session state
-  st.session_state.rb_style_val = dlg_style
+  ct_c, lg_c = st.columns(2, gap="small")
+  with ct_c:
+    dlg_certs = st.text_area("Certifications (Optional)", key="dlg_rb_certs", height=72, placeholder="- Certification Name — Issuer (Date)")
+  with lg_c:
+    dlg_langs = st.text_input("Languages (Optional)", key="dlg_rb_langs", placeholder="English — Professional | Hindi — Native")
+
+  # Save non-widget-keyed fields back; rb_style_val is synced on Save via _save_dialog_and_switch callback
   st.session_state.rb_name_val = dlg_name
   st.session_state.rb_headline_val = dlg_headline
   st.session_state.rb_contact_val = dlg_contact
+  st.session_state.rb_links_val = dlg_links
   st.session_state.rb_summary_val = dlg_summary
   st.session_state.rb_edu_val = dlg_edu
   st.session_state.rb_exp_val = dlg_exp
   st.session_state.rb_proj_val = dlg_proj
   st.session_state.rb_skills_val = dlg_skills
+  st.session_state.rb_certs_val = dlg_certs
+  st.session_state.rb_langs_val = dlg_langs
 
   with st.expander("Live Styled Resume Preview", expanded=True):
     st.markdown(
       render_styled_resume_preview(
-        dlg_style, dlg_name, dlg_contact, dlg_headline, dlg_summary, dlg_edu, dlg_exp, dlg_proj, dlg_skills
+        dlg_style, dlg_name, dlg_contact, dlg_headline, dlg_summary, dlg_edu, dlg_exp, dlg_proj, dlg_skills,
+        links=dlg_links, certifications=dlg_certs, languages=dlg_langs,
       ),
       unsafe_allow_html=True,
     )
@@ -1470,7 +1705,8 @@ def _render_resume_builder_popup_body():
   btn_c1, btn_c2 = st.columns(2, gap="small")
   with btn_c1:
     improved_pdf = build_styled_resume_pdf_bytes(
-      dlg_style, dlg_name, dlg_contact, dlg_headline, dlg_summary, dlg_edu, dlg_exp, dlg_proj, dlg_skills
+      dlg_style, dlg_name, dlg_contact, dlg_headline, dlg_summary, dlg_edu, dlg_exp, dlg_proj, dlg_skills,
+      links=dlg_links, certifications=dlg_certs, languages=dlg_langs,
     )
     safe_fname = (dlg_name.strip() or "improved_resume").lower().replace(" ", "_")
     st.download_button(
@@ -2014,40 +2250,52 @@ with in_left:
 
       r_n, r_h = st.columns(2, gap="small")
       with r_n:
-        rb_name = st.text_input("Full Name", value=st.session_state.rb_name_val, placeholder="e.g. Aarav Sharma")
+        rb_name = st.text_input("Full Name", value=st.session_state.rb_name_val, placeholder="e.g. SURYANSH AGRAWAL")
       with r_h:
-        rb_headline = st.text_input("Headline / Title", value=st.session_state.rb_headline_val, placeholder="e.g. ML Engineer / B.Tech CSE")
-      rb_contact = st.text_input("Email, City & Links", value=st.session_state.rb_contact_val, placeholder="email@example.com | City | LinkedIn / GitHub")
-      rb_summary = st.text_area("Professional Summary", value=st.session_state.rb_summary_val, height=68, placeholder="2-3 lines summarizing your background and career focus...")
-      rb_edu = st.text_area("Education", value=st.session_state.rb_edu_val, height=68, placeholder="Degree, University, Graduation Year, CGPA...")
-      rb_exp = st.text_area("Experience / Internships", value=st.session_state.rb_exp_val, height=78, placeholder="Role, Company, Dates, and tools/achievements...")
-      rb_proj = st.text_area("Projects", value=st.session_state.rb_proj_val, height=78, placeholder="Project name, tech stack used, and measurable outcome...")
-      rb_skills = st.text_input("Skills in Resume (Comma-Separated)", value=st.session_state.rb_skills_val, placeholder="Python, SQL, Docker, React, PyTorch...")
+        rb_headline = st.text_input("Headline / Subtitle", value=st.session_state.rb_headline_val, placeholder="e.g. CS Undergraduate | Full-Stack & ML")
+      r_c, r_l = st.columns(2, gap="small")
+      with r_c:
+        rb_contact = st.text_input("Location | Email | Phone", value=st.session_state.rb_contact_val, placeholder="City, India | email@example.com | Phone")
+      with r_l:
+        rb_links = st.text_input("Profile Links", value=st.session_state.rb_links_val, placeholder="GitHub | LinkedIn | Portfolio")
+      rb_summary = st.text_area("Summary", value=st.session_state.rb_summary_val, height=68, placeholder="2-3 lines summarizing your background and career focus...")
+      rb_edu = st.text_area("Education", value=st.session_state.rb_edu_val, height=68, placeholder="University — Degree | CGPA :: Aug 2023 - 2027")
+      rb_exp = st.text_area("Experience / Internships", value=st.session_state.rb_exp_val, height=78, placeholder="Role — Company :: Apr 2025 - Jun 2025\n- Bullet point")
+      rb_proj = st.text_area("Projects", value=st.session_state.rb_proj_val, height=84, placeholder="Project Name — Subtitle :: Live Demo | GitHub\nTech: React, Node.js\n- Bullet point")
+      rb_skills = st.text_area("Technical Skills (one category per line or comma-separated)", value=st.session_state.rb_skills_val, height=84, placeholder="Languages: Python, JavaScript, C++, SQL\nWeb & Backend: React.js, Node.js, FastAPI")
+      rb_certs = st.text_area("Certifications (Optional)", value=st.session_state.rb_certs_val, height=66, placeholder="- Certification Name — Issuer (Date)")
+      rb_langs = st.text_input("Languages (Optional)", value=st.session_state.rb_langs_val, placeholder="English — Professional | Hindi — Native")
 
       st.session_state.rb_name_val = rb_name
       st.session_state.rb_headline_val = rb_headline
       st.session_state.rb_contact_val = rb_contact
+      st.session_state.rb_links_val = rb_links
       st.session_state.rb_summary_val = rb_summary
       st.session_state.rb_edu_val = rb_edu
       st.session_state.rb_exp_val = rb_exp
       st.session_state.rb_proj_val = rb_proj
       st.session_state.rb_skills_val = rb_skills
+      st.session_state.rb_certs_val = rb_certs
+      st.session_state.rb_langs_val = rb_langs
 
       built_resume_text = build_resume_text_from_builder(
-        rb_name, rb_contact, rb_headline, rb_summary, rb_edu, rb_exp, rb_proj, rb_skills
+        rb_name, rb_contact, rb_headline, rb_summary, rb_edu, rb_exp, rb_proj, rb_skills,
+        links=rb_links, certifications=rb_certs, languages=rb_langs,
       )
 
       if built_resume_text.strip():
-        with st.expander("Preview & Download Your Styled Resume", expanded=False):
+        with st.expander("Preview & Download Your Styled Resume", expanded=True):
           st.markdown(
             render_styled_resume_preview(
-              rb_style, rb_name, rb_contact, rb_headline, rb_summary, rb_edu, rb_exp, rb_proj, rb_skills
+              rb_style, rb_name, rb_contact, rb_headline, rb_summary, rb_edu, rb_exp, rb_proj, rb_skills,
+              links=rb_links, certifications=rb_certs, languages=rb_langs,
             ),
             unsafe_allow_html=True,
           )
           st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
           styled_pdf = build_styled_resume_pdf_bytes(
-            rb_style, rb_name, rb_contact, rb_headline, rb_summary, rb_edu, rb_exp, rb_proj, rb_skills
+            rb_style, rb_name, rb_contact, rb_headline, rb_summary, rb_edu, rb_exp, rb_proj, rb_skills,
+            links=rb_links, certifications=rb_certs, languages=rb_langs,
           )
           safe_fname = (rb_name.strip() or "custom_resume").lower().replace(" ", "_")
           st.download_button(
